@@ -162,3 +162,64 @@ def test_kana_simplified_and_traditional_names_are_not_rewritten(
     nickname: str,
 ) -> None:
     assert nickname_query_candidates(nickname) == (nickname,)
+
+
+def test_char_call_rotates_account_on_token_required_and_preserves_healthy_on_business_error() -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.accounts.login import Token
+    from app.accounts.pool import Account, AccountPool, PoolConfig
+
+    class RawResponse:
+        def __init__(self, content: bytes, status_code: int = 200) -> None:
+            self.content = content
+            self.status_code = status_code
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                import requests
+                raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    class SequenceSession:
+        def __init__(self, responses: list[RawResponse]) -> None:
+            self.responses = list(responses)
+            self.tokens: list[str] = []
+
+        def post(self, _url: str, **kwargs):
+            self.tokens.append(kwargs["headers"]["token"])
+            return self.responses.pop(0)
+
+    def make_token(label: str) -> Token:
+        return Token(
+            token=f"tok-{label}",
+            uid_hint=1,
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+    pool = AccountPool(
+        accounts=[
+            Account(label="a", email="a@x", password="p", token=make_token("a")),
+            Account(label="b", email="b@x", password="p", token=make_token("b")),
+        ],
+        config=PoolConfig(per_account_interval=0.0, global_interval=0.0),
+        login_fn=lambda email, _pw: make_token(email.split("@")[0] + "-new"),
+    )
+    session = SequenceSession(
+        [
+            RawResponse(b"!ERROR:TOKEN_REQUIRED"),
+            RawResponse(b"\x01ok-payload"),
+        ]
+    )
+    client = CharClient(pool, host_retries=3, session=session)
+    assert client.fetch_userstat_raw(12345) == b"\x01ok-payload"
+    assert session.tokens == ["tok-a", "tok-b"]
+    assert pool.accounts[0].consecutive_failures == 1
+    assert pool.accounts[0].token is None
+    assert pool.accounts[1].consecutive_failures == 0
+
+    # 非 TOKEN 业务错误不应惩罚健康账号，也不应盲目重试
+    biz_session = SequenceSession([RawResponse(b"!ERROR:BAD_ACTION")])
+    biz_client = CharClient(pool, host_retries=3, session=biz_session)
+    with pytest.raises(CharError, match="BAD_ACTION"):
+        biz_client.fetch_userstat_raw(12345)
+    assert len(biz_session.tokens) == 1
+    assert pool.accounts[1].consecutive_failures == 0

@@ -47,9 +47,22 @@ def current_user(request: Request, conn):
 
 
 def _client_ip(request: Request) -> str:
-    # Caddy 已配 trusted_proxies，转发的是真实客户端 IP
-    return (request.headers.get("cf-connecting-ip")
-            or (request.client.host if request.client else ""))
+    # 仅在显式声明位于 Cloudflare 后方时信任 CF-Connecting-IP，
+    # 避免直连 Caddy/Nginx 部署时请求头被伪造。
+    if os.environ.get("WT_TRUST_CF_IP") == "1":
+        cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+        if cf_ip:
+            return cf_ip
+    return request.client.host if request.client else ""
+
+
+def _safe_next(target: str | None) -> str:
+    """只允许站内相对路径，防开放重定向（含 // 与反斜杠变体）。"""
+    if not target or not target.startswith("/"):
+        return "/"
+    if target.startswith("//") or "\\" in target or "\r" in target or "\n" in target:
+        return "/"
+    return target
 
 
 def _page(request, template: str, ctx: dict, status: int = 200):
@@ -61,11 +74,12 @@ def _page(request, template: str, ctx: dict, status: int = 200):
 
 @router.get("/login", response_class=HTMLResponse)
 def login_form(request: Request, next: str = "/"):
+    target = _safe_next(next)
     conn = _db()
     try:
         if current_user(request, conn):
-            return RedirectResponse(next or "/", status_code=303)
-        return _page(request, "login.html", {"mode": "login", "next": next})
+            return RedirectResponse(target, status_code=303)
+        return _page(request, "login.html", {"mode": "login", "next": target})
     finally:
         conn.close()
 
@@ -73,13 +87,14 @@ def login_form(request: Request, next: str = "/"):
 @router.post("/login")
 def login_submit(request: Request, username: str = Form(...),
                  password: str = Form(...), next: str = Form("/")):
+    target = _safe_next(next)
     conn = _db()
     try:
         try:
             user = auth.authenticate(conn, username, password)
         except auth.AuthError as exc:
             return _page(request, "login.html",
-                         {"mode": "login", "next": next, "error": str(exc),
+                         {"mode": "login", "next": target, "error": str(exc),
                           "username": username}, status=401)
 
         token = auth.start_session(
@@ -87,8 +102,6 @@ def login_submit(request: Request, username: str = Form(...),
             user_agent=request.headers.get("user-agent", ""),
             ip=_client_ip(request),
         )
-        # 只允许站内跳转，防开放重定向
-        target = next if next.startswith("/") and not next.startswith("//") else "/"
         response = RedirectResponse(target, status_code=303)
         _set_session_cookie(response, token)
         return response

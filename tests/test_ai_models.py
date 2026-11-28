@@ -62,3 +62,27 @@ def test_fetch_failure_degrades_to_default(monkeypatch) -> None:
         raise TimeoutError("upstream down")
     monkeypatch.setattr(models, "_fetch", boom)
     assert models.available_models("https://x/v1", "k", force=True) == [models.DEFAULT_MODEL]
+
+
+def test_model_prefix_env_allows_custom_or_wildcard(monkeypatch) -> None:
+    monkeypatch.setattr(models, "_cache", None)
+    monkeypatch.setattr(
+        models,
+        "_fetch",
+        lambda *a, **k: ["gpt-4o", "deepseek-chat", "vertex-gemini-3-flash-preview"],
+    )
+
+    monkeypatch.setenv("WT_AI_MODEL_PREFIX", "*")
+    assert models.is_allowed("gpt-4o")
+    assert models.is_allowed("deepseek-chat")
+    assert not models.is_allowed("   ")
+    assert models.available_models("https://x/v1", "k") == [
+        "deepseek-chat",
+        "gpt-4o",
+        "vertex-gemini-3-flash-preview",
+    ]
+
+    monkeypatch.setenv("WT_AI_MODEL_PREFIX", "deepseek")
+    assert models.is_allowed("deepseek-chat")
+    assert not models.is_allowed("gpt-4o")
+    assert models.available_models("https://x/v1", "k") == ["deepseek-chat"]

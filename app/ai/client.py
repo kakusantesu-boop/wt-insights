@@ -245,28 +245,50 @@ def _require_string_list(
     ]
 
 
-def validate_summary(payload: dict[str, Any]) -> dict[str, Any]:
-    """Validate the strict v1 result without adding a runtime dependency."""
+_CONFIDENCE_VALUES = frozenset({"high", "medium", "low"})
+
+
+def validate_summary(
+    payload: dict[str, Any], *, version: str = "v1"
+) -> dict[str, Any]:
+    """Validate strict v1/v2 match-summary outputs without extra runtime deps."""
+
+    if version not in {"v1", "v2"}:
+        raise AIResponseError(f"unsupported summary schema version: {version}")
 
     expected_root = {"summary", "enemy_threats", "data_warnings"}
+    if version == "v2":
+        expected_root.add("overall_confidence")
     if set(payload) != expected_root:
-        raise AIResponseError("AI response fields did not match the v1 output schema")
+        raise AIResponseError(
+            f"AI response fields did not match the {version} output schema"
+        )
     _require_string(payload["summary"], "summary", minimum=1, maximum=600)
+    if version == "v2":
+        overall = payload["overall_confidence"]
+        if not isinstance(overall, str) or overall not in _CONFIDENCE_VALUES:
+            raise AIResponseError("overall_confidence was not an allowed value")
+
     threats = payload["enemy_threats"]
     if not isinstance(threats, list) or len(threats) > 5:
         raise AIResponseError("enemy_threats must be an array with at most 5 items")
+    expected_threat = {
+        "userid",
+        "name",
+        "risk",
+        "reasons",
+        "notable_vehicles",
+        "advice",
+    }
+    if version == "v2":
+        expected_threat.update({"confidence", "sample_missions"})
+
     for index, threat in enumerate(threats):
         path = f"enemy_threats[{index}]"
-        expected_threat = {
-            "userid",
-            "name",
-            "risk",
-            "reasons",
-            "notable_vehicles",
-            "advice",
-        }
         if not isinstance(threat, dict) or set(threat) != expected_threat:
-            raise AIResponseError(f"{path} fields did not match the v1 output schema")
+            raise AIResponseError(
+                f"{path} fields did not match the {version} output schema"
+            )
         userid = threat["userid"]
         if userid is not None and (
             isinstance(userid, bool) or not isinstance(userid, int) or userid < 1
@@ -281,6 +303,19 @@ def validate_summary(payload: dict[str, Any]) -> dict[str, Any]:
             "unknown",
         }:
             raise AIResponseError(f"{path}.risk was not an allowed value")
+        if version == "v2":
+            confidence = threat["confidence"]
+            if not isinstance(confidence, str) or confidence not in _CONFIDENCE_VALUES:
+                raise AIResponseError(f"{path}.confidence was not an allowed value")
+            sample_missions = threat["sample_missions"]
+            if sample_missions is not None and (
+                isinstance(sample_missions, bool)
+                or not isinstance(sample_missions, int)
+                or sample_missions < 0
+            ):
+                raise AIResponseError(
+                    f"{path}.sample_missions must be a non-negative integer or null"
+                )
         _require_string_list(
             threat["reasons"],
             f"{path}.reasons",
@@ -296,7 +331,7 @@ def validate_summary(payload: dict[str, Any]) -> dict[str, Any]:
             vehicle_path = f"{path}.notable_vehicles[{vehicle_index}]"
             if not isinstance(vehicle, dict) or set(vehicle) != {"name", "reason"}:
                 raise AIResponseError(
-                    f"{vehicle_path} fields did not match the v1 output schema"
+                    f"{vehicle_path} fields did not match the {version} output schema"
                 )
             _require_string(
                 vehicle["name"], f"{vehicle_path}.name", minimum=1, maximum=80
@@ -321,10 +356,12 @@ def _identity_text(value: Any) -> str:
 def validate_summary_grounding(
     payload: dict[str, Any],
     packet: dict[str, Any],
+    *,
+    version: str = "v1",
 ) -> dict[str, Any]:
     """Reject model-selected players or vehicles that are absent from the packet."""
 
-    validated = validate_summary(payload)
+    validated = validate_summary(payload, version=version)
     teams = packet.get("teams") if isinstance(packet, dict) else None
     enemy = teams.get("enemy") if isinstance(teams, dict) else None
     raw_players = enemy.get("players") if isinstance(enemy, dict) else None
@@ -361,6 +398,14 @@ def validate_summary_grounding(
         if identity in seen:
             raise AIResponseError("enemy_threats contained a duplicate enemy")
         seen.add(identity)
+
+        if version == "v2":
+            sample_missions = threat["sample_missions"]
+            input_battles = player.get("battles")
+            if sample_missions is not None and sample_missions != input_battles:
+                raise AIResponseError(
+                    f"enemy_threats[{index}].sample_missions did not match the input enemy"
+                )
 
         allowed_vehicles = {
             _identity_text(vehicle.get("name", ""))
@@ -448,7 +493,9 @@ class MatchSummaryClient:
             if self.config.api_style == "responses"
             else _extract_chat_payload(payload)
         )
-        return validate_summary_grounding(extracted, packet)
+        return validate_summary_grounding(
+            extracted, packet, version=self.bundle.version
+        )
 
     def summarize_snapshot(
         self,

@@ -57,11 +57,11 @@ _client_lock = threading.Lock()
 
 
 def _build_client():
-    from ..accounts.pool import AccountPool, load_accounts
+    from ..accounts.pool import get_shared_pool
     from ..config import settings
     from ..gaijin.client import CharClient
 
-    return CharClient(AccountPool(load_accounts(settings.accounts_file)))
+    return CharClient(get_shared_pool(settings.accounts_file))
 
 
 def get_client():
@@ -142,19 +142,22 @@ def refresh_if_stale(conn, userid: int, *, may_fetch: bool = False) -> dict:
     """
     state = freshness(conn, userid)
     if not state["stale"]:
-        return state
+        return {**state, "fetched": False}
     if not may_fetch:
-        return {**state, "fetch_blocked": True,
+        return {**state, "fetched": False, "fetch_blocked": True,
                 "reason": state["reason"] + "；匿名访问不触发抓取"}
 
+    attempted = False
     try:
-        root = get_client().fetch_userstat(userid)
+        client = get_client()
+        attempted = True
+        root = client.fetch_userstat(userid)
         Store(conn).save(extract(root))
         logger.info("userid=%s 已刷新（%s）", userid, state["reason"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("userid=%s 刷新失败：%s", userid, exc)
         mark_failure(conn, userid, str(exc))
-    return freshness(conn, userid)
+    return {**freshness(conn, userid), "fetched": attempted}
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -212,7 +215,7 @@ def player(request: Request, userid: int, mode: str = "historical"):
     try:
         allowed = may_fetch(request, conn)
         state = refresh_if_stale(conn, userid, may_fetch=allowed)
-        if allowed and not state.get("stale"):
+        if state.get("fetched"):
             note_fetch(request, conn)
         header = queries.player_header(conn, userid)
         if header is None or header["nickname"] is None:
@@ -382,7 +385,9 @@ def compare(request: Request,
 
         sides = {}
         for key, value in (("a", int(a)), ("b", int(b))):
-            refresh_if_stale(conn, value, may_fetch=may_fetch(request, conn))
+            state = refresh_if_stale(conn, value, may_fetch=may_fetch(request, conn))
+            if state.get("fetched"):
+                note_fetch(request, conn)
             header = queries.player_header(conn, value)
             if header is None or header["nickname"] is None:
                 ctx["error"] = translate(get_locale(request), "userid {userid} 没有数据", userid=value)

@@ -207,3 +207,42 @@ def test_expiring_token_triggers_refresh() -> None:
 def test_empty_pool_rejected() -> None:
     with pytest.raises(ValueError):
         AccountPool(accounts=[])
+
+
+def test_slow_login_does_not_block_other_accounts() -> None:
+    """一个账号登录卡住时，其他线程仍应能拿到另一个可用账号。"""
+    import threading
+
+    slow_entered = threading.Event()
+    release_slow = threading.Event()
+
+    def login_fn(email: str, _password: str) -> Token:
+        if email.startswith("slow"):
+            slow_entered.set()
+            assert release_slow.wait(timeout=3.0)
+        return make_token()
+
+    pool = AccountPool(
+        accounts=[
+            Account(label="slow", email="slow@x", password="p"),
+            Account(label="fast", email="fast@x", password="p"),
+        ],
+        config=PoolConfig(per_account_interval=0.0, global_interval=0.0),
+        login_fn=login_fn,
+    )
+    first_result: list[str] = []
+
+    def run_slow() -> None:
+        with pool.acquire() as (account, _token):
+            first_result.append(account.label)
+
+    worker = threading.Thread(target=run_slow)
+    worker.start()
+    try:
+        assert slow_entered.wait(timeout=2.0)
+        with pool.acquire() as (account, _token):
+            assert account.label == "fast"
+    finally:
+        release_slow.set()
+        worker.join(timeout=3.0)
+    assert first_result == ["slow"]

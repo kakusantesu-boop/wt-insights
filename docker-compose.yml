@@ -14,6 +14,11 @@ services:
       # live fetch queue and account rate limiter are process-local.
       - --workers
       - "1"
+      # Trust reverse-proxy headers from loopback / Docker bridge networks so
+      # viewer_url, poll_url and Secure cookies reflect external HTTPS.
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - ${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
     environment:
       WT_DB: /app/data/wt.sqlite3
       # 实时对局上报只认设备令牌，不再接受这个共享 key；现在它只是
@@ -24,9 +29,12 @@ services:
       WT_ADMIN_USER: ${WT_ADMIN_USER:-}
       WT_ADMIN_PASSWORD: ${WT_ADMIN_PASSWORD:-}
       WT_INSECURE_COOKIES: ${WT_INSECURE_COOKIES:-0}
+      WT_PUBLIC_BASE_URL: ${WT_PUBLIC_BASE_URL:-}
+      WT_TRUST_CF_IP: ${WT_TRUST_CF_IP:-0}
       WT_AI_BASE_URL: ${WT_AI_BASE_URL:-}
       WT_AI_API_KEY: ${WT_AI_API_KEY:-}
       WT_AI_MODEL: ${WT_AI_MODEL:-}
+      WT_AI_MODEL_PREFIX: ${WT_AI_MODEL_PREFIX:-}
       ACCOUNTS_FILE: /app/accounts.yaml
     volumes:
       - ./data:/app/data

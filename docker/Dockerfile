@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 COPY sql/ ./sql/
+COPY tools/ ./tools/
 COPY fetch.py manage.py nickname_text.py backup.py ./
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

@@ -66,6 +66,10 @@ class CharError(RuntimeError):
     """char 服务器返回了业务错误，如 TOKEN_REQUIRED / BAD_ACTION。"""
 
 
+class _TokenRejectedError(CharError):
+    """内部标记：当前账号的 token 被拒，供外层换号重试。"""
+
+
 class NoDataError(CharError):
     """该 userid 没有公开数据（不存在、或从未上过场）。"""
 
@@ -149,38 +153,55 @@ class CharClient:
         last_error: Exception | None = None
 
         for attempt in range(self.host_retries):
-            with self.pool.acquire() as (account, token):
-                host = random.choice(CHAR_HOSTS)
-                headers = {
-                    "token": token.token,
-                    "action": action,
-                    "User-Agent": "wt",
-                    "uidHint": str(token.uid_hint),
-                    **extra_headers,
-                }
-                try:
-                    resp = self.session.post(
-                        host, headers=headers, timeout=self.timeout
-                    )
-                    resp.raise_for_status()
-                except requests.RequestException as exc:
-                    logger.warning(
-                        "第 %d 次尝试失败（账号 %s / %s）：%s",
-                        attempt + 1, account.label, host.split("//")[1][:18], exc,
-                    )
-                    last_error = exc
-                    continue
+            host = random.choice(CHAR_HOSTS)
+            business_error: str | None = None
+            try:
+                with self.pool.acquire() as (account, token):
+                    headers = {
+                        "token": token.token,
+                        "action": action,
+                        "User-Agent": "wt",
+                        "uidHint": str(token.uid_hint),
+                        **extra_headers,
+                    }
+                    try:
+                        resp = self.session.post(
+                            host, headers=headers, timeout=self.timeout
+                        )
+                        if resp.status_code in (401, 403):
+                            raise _TokenRejectedError(
+                                f"{action}: HTTP {resp.status_code}"
+                            )
+                        resp.raise_for_status()
+                    except requests.RequestException as exc:
+                        logger.warning(
+                            "第 %d 次尝试失败（账号 %s / %s）：%s",
+                            attempt + 1, account.label, host.split("//")[1][:18], exc,
+                        )
+                        last_error = exc
+                        continue
 
-                raw = resp.content
-                err = is_error(raw)
-                if err is None:
-                    return raw
+                    raw = resp.content
+                    err = is_error(raw)
+                    if err is None:
+                        return raw
 
-                # TOKEN_REQUIRED 说明这个号的 token 废了 —— 抛出去让号池记账换号
-                if "TOKEN" in err:
-                    raise CharError(f"{action}: {err}")
-                # 其余业务错误重试也没用
-                raise CharError(f"{action}: {err}")
+                    # TOKEN_REQUIRED 说明这个号的 token 废了 —— 抛给号池记账清掉 token，
+                    # 外层捕获后换下一个号继续重试。
+                    if "TOKEN" in err:
+                        raise _TokenRejectedError(f"{action}: {err}")
+                    # 其余业务错误与当前账号健康度无关，不惩罚账号，退块后直接上抛。
+                    business_error = err
+            except _TokenRejectedError as exc:
+                logger.warning(
+                    "第 %d 次尝试 token 被拒（%s），换号重试",
+                    attempt + 1, exc,
+                )
+                last_error = CharError(str(exc))
+                continue
+
+            if business_error is not None:
+                raise CharError(f"{action}: {business_error}")
 
         raise CharError(f"{action} 连续 {self.host_retries} 次失败: {last_error}")
 

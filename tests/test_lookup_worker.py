@@ -1376,6 +1376,11 @@ def test_default_lookup_client_has_one_bounded_upstream_attempt(
             )
 
     lookup_pool = object()
+    from app.accounts import pool as pool_module
+    from app.web import site as site_module
+
+    pool_module.reset_shared_pool()
+    monkeypatch.setattr(site_module, "_client", None)
     monkeypatch.setattr(
         "app.accounts.pool.load_accounts",
         lambda _path: ["lookup-account"],
@@ -1396,9 +1401,40 @@ def test_default_lookup_client_has_one_bounded_upstream_attempt(
         "timeout": 10.0,
         "host_retries": 1,
     }
+    pool_module.reset_shared_pool()
     worker = LookupWorker(
         db_path="unused.sqlite3",
         resolve=lambda _nickname: None,
         fetch=lambda _userid: sample_stats(),
     )
     assert worker.max_attempts == 1
+
+
+def test_lookup_client_shares_process_account_pool_with_site(monkeypatch) -> None:
+    from app.accounts import pool as pool_module
+    from app.web import site as site_module
+
+    created_pools: list[object] = []
+
+    class FakeCharClient:
+        def __init__(self, pool, **_kwargs):
+            self.pool = pool
+
+    def make_pool(accounts):
+        instance = object()
+        created_pools.append(instance)
+        return instance
+
+    pool_module.reset_shared_pool()
+    monkeypatch.setattr(site_module, "_client", None)
+    monkeypatch.setattr(worker_module, "_lookup_client", None)
+    monkeypatch.setattr("app.accounts.pool.load_accounts", lambda _path: ["acc"])
+    monkeypatch.setattr("app.accounts.pool.AccountPool", make_pool)
+    monkeypatch.setattr("app.gaijin.client.CharClient", FakeCharClient)
+    try:
+        site_client = site_module.get_client()
+        lookup_client = worker_module._get_lookup_client()
+        assert len(created_pools) == 1
+        assert site_client.pool is lookup_client.pool
+    finally:
+        pool_module.reset_shared_pool()

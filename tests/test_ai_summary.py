@@ -348,3 +348,49 @@ def test_plain_http_provider_must_be_loopback() -> None:
 def test_configuration_is_explicit_and_validated(kwargs) -> None:
     with pytest.raises(AIConfigurationError):
         MatchSummaryConfig(**kwargs)
+
+
+def test_v2_summary_validates_and_grounds_confidence_and_sample_missions() -> None:
+    snapshot = _snapshot()
+    snapshot["teams"]["enemy"][2]["battles"] = 180
+    packet = build_match_packet(snapshot)
+
+    v2_summary = {
+        "summary": "敌方 1 名核心老手样本充足，需要优先防备。",
+        "overall_confidence": "high",
+        "enemy_threats": [
+            {
+                "userid": 20,
+                "name": "Enemy_B",
+                "risk": "high",
+                "confidence": "high",
+                "sample_missions": 180,
+                "reasons": ["后端威胁排名第一"],
+                "notable_vehicles": [{"name": "Tank X", "reason": "场均分较高"}],
+                "advice": "避免单独与其正面对枪。",
+            }
+        ],
+        "data_warnings": [],
+    }
+    config = MatchSummaryConfig(
+        base_url="https://models.example.test/v1/",
+        api_key="unit-test-secret",
+        model="summary-model",
+        api_style="responses",
+        prompt_version="v2",
+    )
+    client = MatchSummaryClient(
+        config,
+        session=FakeSession(FakeResponse(200, {"output_parsed": v2_summary})),
+    )
+    assert client.summarize(packet) == v2_summary
+
+    # 模型虚报 sample_missions 必须被拒绝
+    bad_missions = json.loads(json.dumps(v2_summary))
+    bad_missions["enemy_threats"][0]["sample_missions"] = 999
+    bad_client = MatchSummaryClient(
+        config,
+        session=FakeSession(FakeResponse(200, {"output_parsed": bad_missions})),
+    )
+    with pytest.raises(AIResponseError, match="sample_missions"):
+        bad_client.summarize(packet)

@@ -1,5 +1,7 @@
-"""可选模型清单。通过部署者配置的 OpenAI 兼容网关读取模型，保留 vertex 前缀。
+"""可选模型清单。通过部署者配置的 OpenAI 兼容网关读取模型，按前缀过滤。
 
+默认仅放行 ``vertex`` 前缀以兼容渠道隔离部署；可通过环境变量
+``WT_AI_MODEL_PREFIX`` 改为其他前缀，或设为 ``*`` 放行全部模型。
 清单在进程内缓存 30 分钟。网关不可用时使用部署者配置的默认模型。
 """
 
@@ -21,8 +23,18 @@ CACHE_TTL_SECONDS = 30 * 60
 #: 输出是短 JSON，用 pro 只是更贵更慢。
 DEFAULT_MODEL = os.environ.get("WT_AI_MODEL", "").strip() or "vertex-gemini-3-flash-preview"
 
-_cache: tuple[float, list[str]] | None = None
+_cache: tuple[float, str, list[str]] | None = None
 _lock = threading.Lock()
+
+
+def allowed_prefix() -> str:
+    """返回当前生效的模型前缀白名单；空字符串表示放行任意非空模型名。"""
+    raw = os.environ.get("WT_AI_MODEL_PREFIX", "").strip()
+    if not raw:
+        return VERTEX_PREFIX
+    if raw == "*":
+        return ""
+    return raw
 
 
 def _fetch(base_url: str, api_key: str, timeout: int = 20) -> list[str]:
@@ -37,7 +49,7 @@ def _fetch(base_url: str, api_key: str, timeout: int = 20) -> list[str]:
 
 def available_models(base_url: str = "", api_key: str = "",
                      force: bool = False) -> list[str]:
-    """带 vertex 前缀的模型，按名称排序。取不到时回退到默认单项。"""
+    """返回符合前缀白名单的模型列表，按名称排序。取不到时回退到默认单项。"""
     global _cache
 
     base_url = base_url or os.environ.get("WT_AI_BASE_URL", "")
@@ -45,9 +57,15 @@ def available_models(base_url: str = "", api_key: str = "",
     if not base_url or not api_key:
         return [DEFAULT_MODEL]
 
+    prefix = allowed_prefix().lower()
     with _lock:
-        if not force and _cache and time.monotonic() - _cache[0] < CACHE_TTL_SECONDS:
-            return _cache[1]
+        if (
+            not force
+            and _cache
+            and _cache[1] == prefix
+            and time.monotonic() - _cache[0] < CACHE_TTL_SECONDS
+        ):
+            return _cache[2]
 
     try:
         ids = _fetch(base_url, api_key)
@@ -56,19 +74,22 @@ def available_models(base_url: str = "", api_key: str = "",
         logger.warning("拉取模型列表失败，回退到默认模型：%s", exc)
         return [DEFAULT_MODEL]
 
-    models = sorted(m for m in ids if m.lower().startswith(VERTEX_PREFIX))
+    models = sorted(m for m in ids if not prefix or m.lower().startswith(prefix))
     if not models:
-        logger.warning("new-api 没有 vertex 前缀的模型，回退到默认")
+        logger.warning("模型网关没有匹配前缀的模型，回退到默认")
         models = [DEFAULT_MODEL]
 
     with _lock:
-        _cache = (time.monotonic(), models)
+        _cache = (time.monotonic(), prefix, models)
     return models
 
 
 def is_allowed(model: str) -> bool:
-    """只允许 vertex 渠道，防止调用方传入任意模型名。"""
-    return bool(model) and model.lower().startswith(VERTEX_PREFIX)
+    """校验模型是否命中当前允许的前缀白名单，防止调用方传入任意模型名。"""
+    if not model or not model.strip():
+        return False
+    prefix = allowed_prefix().lower()
+    return not prefix or model.lower().startswith(prefix)
 
 
 def resolve(requested: str | None) -> str:
@@ -76,7 +97,7 @@ def resolve(requested: str | None) -> str:
     if requested and is_allowed(requested):
         return requested
     if requested:
-        logger.info("拒绝非 vertex 渠道的模型请求：%r", requested)
+        logger.info("拒绝不在允许前缀内的模型请求：%r", requested)
     return DEFAULT_MODEL
 
 

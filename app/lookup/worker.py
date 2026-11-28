@@ -48,12 +48,12 @@ def _get_lookup_client():
     if _lookup_client is None:
         with _lookup_client_lock:
             if _lookup_client is None:
-                from ..accounts.pool import AccountPool, load_accounts
+                from ..accounts.pool import get_shared_pool
                 from ..config import settings
                 from ..gaijin.client import CharClient
 
                 _lookup_client = CharClient(
-                    AccountPool(load_accounts(settings.accounts_file)),
+                    get_shared_pool(settings.accounts_file),
                     timeout=_bounded_env_float(
                         "WT_LOOKUP_UPSTREAM_TIMEOUT_SECONDS",
                         10.0,

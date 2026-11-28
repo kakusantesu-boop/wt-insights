@@ -124,10 +124,13 @@ def _claim_invite(conn: sqlite3.Connection, code: str, user_id: int) -> None:
         raise AuthError("邀请码已被使用")
     if row["expires_at"] and row["expires_at"] < _text(_now()):
         raise AuthError("邀请码已过期")
-    conn.execute(
-        "UPDATE invite_code SET used_by = ?, used_at = ? WHERE code = ?",
+    cur = conn.execute(
+        """UPDATE invite_code SET used_by = ?, used_at = ?
+           WHERE code = ? AND used_by IS NULL""",
         (user_id, _text(_now()), code),
     )
+    if cur.rowcount != 1:
+        raise AuthError("邀请码已被使用")
 
 
 # ---------------------------------------------------------------- 注册登录
@@ -140,7 +143,7 @@ def register(conn: sqlite3.Connection, username: str, password: str,
 
     digest = hash_password(password)     # 先校验密码强度再占用邀请码
 
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         exists = conn.execute(
             "SELECT 1 FROM account_user WHERE username = ?", (username,)
@@ -249,22 +252,29 @@ def consume_quota(conn: sqlite3.Connection, user: User, cost: int = 1) -> dict:
         return {**quota_state(conn, user), "unlimited": True}
 
     day = _now().strftime("%Y-%m-%d")
-    conn.execute(
-        """INSERT INTO fetch_quota (user_id, day, used) VALUES (?,?,?)
-           ON CONFLICT(user_id, day) DO UPDATE SET used = used + excluded.used""",
-        (user.id, day, cost),
-    )
-    state = quota_state(conn, user)
-    if state["used"] > user.daily_quota:
-        # 已经记上了，回退这一次，保证计数与实际放行一致
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT used FROM fetch_quota WHERE user_id = ? AND day = ?",
+            (user.id, day),
+        ).fetchone()
+        used = row["used"] if row else 0
+        if used + cost > user.daily_quota:
+            raise QuotaExceeded(
+                f"今日抓取配额已用尽（{user.daily_quota} 次/天），明日 00:00 UTC 重置"
+            )
         conn.execute(
-            "UPDATE fetch_quota SET used = used - ? WHERE user_id = ? AND day = ?",
-            (cost, user.id, day),
+            """INSERT INTO fetch_quota (user_id, day, used) VALUES (?,?,?)
+               ON CONFLICT(user_id, day) DO UPDATE SET used = used + excluded.used""",
+            (user.id, day, cost),
         )
-        raise QuotaExceeded(
-            f"今日抓取配额已用尽（{user.daily_quota} 次/天），明日 00:00 UTC 重置"
-        )
-    return state
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    new_used = used + cost
+    return {"used": new_used, "limit": user.daily_quota,
+            "left": max(0, user.daily_quota - new_used), "day": day}
 
 
 # ---------------------------------------------------------------- 设备令牌

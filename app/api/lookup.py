@@ -5,6 +5,7 @@ import os
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response
 
+from ..config import public_base_url
 from ..db import connect
 from ..lookup import service
 from ..lookup.auth import (
@@ -114,16 +115,15 @@ def create_lookup_job(
                 detail="lookup worker queue is unavailable",
                 headers={"Retry-After": "2"},
             )
+        base = public_base_url(request)
         result = service.snapshot(
             conn,
             job_id,
             fingerprint=principal.fingerprint,
-            base_url=str(request.base_url).rstrip("/"),
+            base_url=base,
         )
         result["created"] = created
-        result["poll_url"] = (
-            f"{str(request.base_url).rstrip('/')}/api/v1/lookup/jobs/{job_id}"
-        )
+        result["poll_url"] = f"{base}/api/v1/lookup/jobs/{job_id}"
         response.headers["Cache-Control"] = "no-store"
         if created:
             logger.info(
@@ -159,7 +159,7 @@ def get_lookup_job(
                 conn,
                 job_id,
                 fingerprint=principal.fingerprint,
-                base_url=str(request.base_url).rstrip("/"),
+                base_url=public_base_url(request),
             )
         except service.LookupJobNotFound as exc:
             # Owner isolation deliberately uses the same response as a missing job.

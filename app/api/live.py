@@ -9,6 +9,7 @@ import time
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from ..config import public_base_url
 from ..db import connect
 from ..live import service
 from ..live.fetcher import queue_live_session
@@ -57,7 +58,6 @@ def _require_writer(authorization: str | None = Header(default=None)) -> int:
         )
 
     from ..auth import device_user
-    from ..db import connect
     conn = connect()
     try:
         user = device_user(conn, supplied)
@@ -119,7 +119,7 @@ def create_live_session(
             ),
         )
         _require_owner(conn, result["session_id"], owner_user_id)
-        base = str(request.base_url).rstrip("/")
+        base = public_base_url(request)
         return {
             "session_id": result["session_id"],
             "state": result["state"],

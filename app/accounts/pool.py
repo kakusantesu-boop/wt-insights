@@ -45,6 +45,7 @@ class Account:
     disabled_until: float = 0.0
     disabled_reason: str | None = None
     consecutive_failures: int = 0
+    _refreshing: bool = False
 
     def available_at(self, min_interval: float) -> float:
         """下一次可用的时间点。"""
@@ -95,32 +96,20 @@ class AccountPool:
         if not live:
             raise NoAccountAvailable("没有可用的账号")
 
-        best = min(live, key=lambda a: a.available_at(self.config.per_account_interval))
+        idle = [a for a in live if not a._refreshing]
+        candidates = idle if idle else live
+        best = min(candidates, key=lambda a: a.available_at(self.config.per_account_interval))
         ready_at = max(
             best.available_at(self.config.per_account_interval),
             self._last_global_use + self.config.global_interval,
         )
         return best, max(0.0, ready_at - now)
 
-    def _ensure_token(self, account: Account) -> Token:
-        """需要时才登录换 token。"""
+    def _has_fresh_token(self, account: Account) -> Token | None:
         token = account.token
         if token is not None and token.seconds_left > REFRESH_MARGIN_SECONDS:
             return token
-
-        logger.info("账号 %s 换取新 token", account.label)
-        try:
-            token = self.login_fn(account.email, account.password)
-        except LoginError as exc:
-            self._penalise(account, f"登录失败: {exc}")
-            raise
-        account.token = token
-        # 注意：这里【不】重置 consecutive_failures。
-        # 调用失败会清掉 token，下次就要重新登录；若登录成功即清零计数，
-        # 就成了「调用失败 → 重新登录 → 计数归零」的循环，账号永远攒不够
-        # 失败次数，隔离机制形同虚设。只有【完整用成功一次】才算恢复健康
-        # （见 acquire() 的 else 分支）。
-        return token
+        return None
 
     def _penalise(self, account: Account, reason: str) -> None:
         account.consecutive_failures += 1
@@ -142,32 +131,76 @@ class AccountPool:
         """挑号并拿到有效 token。某个号登录失败就换下一个，而不是让整批任务挂掉。
 
         这是号池存在的主要意义：单账号方案里一次登录失败就断流。
+        冷却等待和上游登录请求都在锁外执行，避免单个号登录超时拖住全进程。
         """
         tried: set[str] = set()
         errors: list[str] = []
+        started = self.clock()
 
         while True:
+            wait = 0.0
+            account: Account | None = None
+            need_login = False
+
             with self._lock:
                 try:
-                    account, wait = self._pick(exclude=tried)
+                    picked, wait = self._pick(exclude=tried)
                 except NoAccountAvailable:
                     detail = "；".join(errors) if errors else "没有 enabled 的账号"
                     raise NoAccountAvailable(f"号池里没有可用账号 —— {detail}") from None
-                if wait > self.config.max_wait_seconds:
+
+                elapsed = max(0.0, self.clock() - started)
+                if wait > self.config.max_wait_seconds or (
+                    wait > 0 and elapsed + wait > self.config.max_wait_seconds
+                ):
                     raise NoAccountAvailable(
                         f"所有账号都在冷却/隔离中，最快也要等 {wait:.0f} 秒"
                     )
-                if wait > 0:
-                    self.sleep(wait)
 
-                try:
-                    token = self._ensure_token(account)
-                except LoginError as exc:
-                    tried.add(account.label)
-                    errors.append(f"{account.label}: {exc}")
-                    logger.warning("账号 %s 不可用，换下一个", account.label)
-                    continue
+                if wait == 0.0:
+                    if picked._refreshing:
+                        # 其他线程正在为这个号换 token，让出锁稍候再看
+                        wait = 0.1
+                    else:
+                        token = self._has_fresh_token(picked)
+                        if token is not None:
+                            now = self.clock()
+                            picked.last_used = now
+                            self._last_global_use = now
+                            return picked, token
+                        picked._refreshing = True
+                        account = picked
+                        need_login = True
 
+            if wait > 0:
+                self.sleep(wait)
+                continue
+
+            assert account is not None and need_login
+            logger.info("账号 %s 换取新 token", account.label)
+            try:
+                token = self.login_fn(account.email, account.password)
+            except LoginError as exc:
+                with self._lock:
+                    account._refreshing = False
+                    self._penalise(account, f"登录失败: {exc}")
+                tried.add(account.label)
+                errors.append(f"{account.label}: {exc}")
+                logger.warning("账号 %s 不可用，换下一个", account.label)
+                continue
+            except Exception:
+                with self._lock:
+                    account._refreshing = False
+                raise
+
+            with self._lock:
+                account._refreshing = False
+                account.token = token
+                # 注意：这里【不】重置 consecutive_failures。
+                # 调用失败会清掉 token，下次就要重新登录；若登录成功即清零计数，
+                # 就成了「调用失败 → 重新登录 → 计数归零」的循环，账号永远攒不够
+                # 失败次数，隔离机制形同虚设。只有【完整用成功一次】才算恢复健康
+                # （见 acquire() 的 else 分支）。
                 now = self.clock()
                 account.last_used = now
                 self._last_global_use = now
@@ -189,26 +222,50 @@ class AccountPool:
         try:
             yield account, token
         except Exception as exc:  # noqa: BLE001 — 记账后原样上抛
-            self._penalise(account, f"{type(exc).__name__}: {exc}")
+            with self._lock:
+                self._penalise(account, f"{type(exc).__name__}: {exc}")
             raise
         else:
-            account.consecutive_failures = 0
+            with self._lock:
+                account.consecutive_failures = 0
 
     def status(self) -> list[dict]:
         """给运维看的快照。"""
-        now = self.clock()
-        return [
-            {
-                "label": a.label,
-                "enabled": a.enabled,
-                "quarantined": a.disabled_until > now,
-                "quarantine_left": max(0.0, a.disabled_until - now),
-                "reason": a.disabled_reason,
-                "token_seconds_left": a.token.seconds_left if a.token else 0.0,
-                "failures": a.consecutive_failures,
-            }
-            for a in self.accounts
-        ]
+        with self._lock:
+            now = self.clock()
+            return [
+                {
+                    "label": a.label,
+                    "enabled": a.enabled,
+                    "quarantined": a.disabled_until > now,
+                    "quarantine_left": max(0.0, a.disabled_until - now),
+                    "reason": a.disabled_reason,
+                    "token_seconds_left": a.token.seconds_left if a.token else 0.0,
+                    "failures": a.consecutive_failures,
+                }
+                for a in self.accounts
+            ]
+
+
+_shared_pool: AccountPool | None = None
+_shared_pool_lock = threading.Lock()
+
+
+def get_shared_pool(path: str | "os.PathLike[str]") -> AccountPool:  # noqa: F821
+    """返回进程级共享号池，保证网页/实时/批量查询共用同一份限速与隔离状态。"""
+    global _shared_pool
+    if _shared_pool is None:
+        with _shared_pool_lock:
+            if _shared_pool is None:
+                _shared_pool = AccountPool(load_accounts(path))
+    return _shared_pool
+
+
+def reset_shared_pool() -> None:
+    """仅供测试重置进程级共享号池。"""
+    global _shared_pool
+    with _shared_pool_lock:
+        _shared_pool = None
 
 
 def load_accounts(path: str | "os.PathLike[str]") -> list[Account]:  # noqa: F821

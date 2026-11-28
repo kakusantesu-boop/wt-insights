@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import logging
 import os
 from pathlib import Path
@@ -14,11 +15,18 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 
 from ..catalog import ensure_columns
+from ..config import public_base_url
 from ..db import DEFAULT_TTL_HOURS, connect, freshness, init_schema
 from ..web import queries
 from ..web.accounts_routes import current_user, router as accounts_router
 from ..web.i18n import LOCALE_COOKIE, explicit_locale, get_locale
-from ..web.site import get_client, refresh_if_stale, router as web_router
+from ..web.site import (
+    get_client,
+    may_fetch,
+    note_fetch,
+    refresh_if_stale,
+    router as web_router,
+)
 from .live import router as live_router, validate_live_auth_config
 from .lookup import router as lookup_router
 from ..lookup.auth import validate_lookup_auth_config
@@ -26,39 +34,7 @@ from ..lookup.auth import validate_lookup_auth_config
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-app = FastAPI(title="水表鸡", version="1.0.0", docs_url="/api/docs")
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-@app.middleware("http")
-async def no_cache_html(request, call_next):
-    """页面本身绝不缓存，静态资源照旧走长缓存。
-
-    Starlette 默认不发 Cache-Control，浏览器会对 HTML 施加启发式缓存
-    （常见是按 Last-Modified 距今时长的 10%）。于是模板改了之后用户仍拿到
-    旧页面 —— 旧 HTML 里没有新按钮，表现就是"按钮点不动"。
-    静态资源不受影响：它们的 URL 里带内容哈希，变了就是新 URL。
-    """
-    response = await call_next(request)
-    ctype = response.headers.get("content-type", "")
-    if ctype.startswith("text/html"):
-        response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
-        response.headers["Content-Language"] = get_locale(request)
-        response.headers.add_vary_header("Accept-Language, Cookie")
-    chosen = explicit_locale(request)
-    if chosen is not None and (ctype.startswith("text/html") or response.status_code in {301, 302, 303, 307, 308}):
-        response.set_cookie(LOCALE_COOKIE, chosen, max_age=365 * 24 * 60 * 60,
-                            httponly=True, secure=request.url.scheme == "https", samesite="lax")
-    return response
-
-
-app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
-app.include_router(accounts_router)
-app.include_router(web_router)
-app.include_router(live_router)
-app.include_router(lookup_router)
-
-
-@app.on_event("startup")
 def _startup() -> None:
     if (
         os.environ.get("WT_LIVE_API_KEY")
@@ -84,13 +60,54 @@ def _startup() -> None:
     start_background_refresh()
 
 
-@app.on_event("shutdown")
 def _shutdown() -> None:
     from ..live.fetcher import stop_live_fetch_worker
     from ..lookup.worker import stop_lookup_worker
 
     stop_live_fetch_worker()
     stop_lookup_worker()
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _startup()
+    try:
+        yield
+    finally:
+        _shutdown()
+
+
+app = FastAPI(title="水表鸡", version="1.0.0", docs_url="/api/docs", lifespan=_lifespan)
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+@app.middleware("http")
+async def no_cache_html(request, call_next):
+    """页面本身绝不缓存，静态资源照旧走长缓存。
+
+    Starlette 默认不发 Cache-Control，浏览器会对 HTML 施加启发式缓存
+    （常见是按 Last-Modified 距今时长的 10%）。于是模板改了之后用户仍拿到
+    旧页面 —— 旧 HTML 里没有新按钮，表现就是"按钮点不动"。
+    静态资源不受影响：它们的 URL 里带内容哈希，变了就是新 URL。
+    """
+    response = await call_next(request)
+    ctype = response.headers.get("content-type", "")
+    if ctype.startswith("text/html"):
+        response.headers.setdefault("Cache-Control", "no-cache, must-revalidate")
+        response.headers["Content-Language"] = get_locale(request)
+        response.headers.add_vary_header("Accept-Language, Cookie")
+    chosen = explicit_locale(request)
+    if chosen is not None and (ctype.startswith("text/html") or response.status_code in {301, 302, 303, 307, 308}):
+        is_https = public_base_url(request).startswith("https://")
+        response.set_cookie(LOCALE_COOKIE, chosen, max_age=365 * 24 * 60 * 60,
+                            httponly=True, secure=is_https, samesite="lax")
+    return response
+
+
+app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
+app.include_router(accounts_router)
+app.include_router(web_router)
+app.include_router(live_router)
+app.include_router(lookup_router)
 
 
 # ---------------------------------------------------------------- JSON 接口
@@ -127,10 +144,16 @@ def pool_status(request: Request) -> list[dict]:
 
 
 @app.get("/api/players/{userid}")
-def player_json(userid: int, refresh: bool = True) -> dict:
+def player_json(request: Request, userid: int, refresh: bool = False) -> dict:
     conn = connect()
     try:
-        state = refresh_if_stale(conn, userid) if refresh else freshness(conn, userid)
+        if refresh:
+            allowed = may_fetch(request, conn)
+            state = refresh_if_stale(conn, userid, may_fetch=allowed)
+            if state.get("fetched"):
+                note_fetch(request, conn)
+        else:
+            state = freshness(conn, userid)
         header = queries.player_header(conn, userid)
         if header is None or header["nickname"] is None:
             raise HTTPException(status_code=404, detail="没有该玩家的数据")
