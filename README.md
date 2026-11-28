@@ -191,3 +191,7 @@ python -m pytest -q
 | `app/web/`、`app/api/` | 网站、账号页、实时对局和 JSON 接口 |
 | `app/live/`、`app/lookup/` | 实时状态处理和独立私有批量查询 |
 | `companion/`、`calibrations/`、`packaging/` | 本机对局检测、名单识别和 Windows 打包 |
+
+## 开源许可
+
+本项目采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE) 开源。你可以自由使用、自部署和修改；如果向网络用户提供修改后的服务端或重新分发修改版本，需按 AGPL-3.0 协议公开对应的完整源代码。

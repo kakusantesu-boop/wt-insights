@@ -192,3 +192,7 @@ For a deployment smoke test, use a dedicated website account and device token. S
 | `app/web/`, `app/api/` | Website, account pages, live sessions and JSON APIs |
 | `app/live/`, `app/lookup/` | Match processing and the independent batch lookup |
 | `companion/`, `calibrations/`, `packaging/` | Local game detection, roster capture and Windows packaging |
+
+## License
+
+This project is licensed under the [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE). You may freely use, self-host, and modify it; if you offer a modified version over a network or redistribute modified copies, you must make the corresponding source code available under the AGPL-3.0.
