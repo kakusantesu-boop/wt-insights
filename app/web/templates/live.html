@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}{{ _('实时对局') }} · {{ _('水表鸡') }}{% endblock %}
+{% block topsearch %}{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="/static/live.css?v={{ v }}-dashboard2">
+
+<div
+  id="live-app"
+  class="live-app"
+  data-session-id="{{ session_id }}"
+>
+  <header class="live-command">
+    <div class="live-command-copy">
+      <div class="live-kicker">
+        <span class="live-pulse" aria-hidden="true"></span>
+        {{ _('实时战况') }}
+      </div>
+      <div class="live-title-row">
+        <h1 id="live-title">{{ _('正在连接战局…') }}</h1>
+        <span id="live-session-state" class="live-state-pill" data-state="connecting">{{ _('连接中') }}</span>
+      </div>
+      <p class="live-battle-meta">
+        <span id="live-map">{{ _('地图待确认') }}</span>
+        <span aria-hidden="true">/</span>
+        <span id="live-session-label">{{ _('会话 {id}', id=session_id[-6:]) }}</span>
+        <span aria-hidden="true">/</span>
+        <span id="live-updated">{{ _('等待首个数据包') }}</span>
+      </p>
+    </div>
+
+    <div class="live-overview" aria-label="{{ _('战局数据进度') }}">
+      <div class="live-overview-head">
+        <span>{{ _('名单处理进度') }}</span>
+        <strong id="live-progress">{{ _('{ready} / {total} 就绪', ready=0, total=0) }}</strong>
+      </div>
+      <div
+        id="live-progressbar"
+        class="live-progressbar"
+        role="progressbar"
+        aria-label="{{ _('已完成战绩查询的玩家比例') }}"
+        aria-valuemin="0"
+        aria-valuemax="0"
+        aria-valuenow="0"
+      >
+        <span id="live-progress-resolved"></span>
+        <span id="live-progress-ready"></span>
+      </div>
+      <div class="live-progress-legend">
+        <span><i class="legend-recognized"></i>{{ _('识别') }} <b id="live-recognized">0</b></span>
+        <span><i class="legend-resolved"></i>{{ _('解析') }} <b id="live-resolved">0</b></span>
+        <span><i class="legend-ready"></i>{{ _('就绪') }} <b id="live-ready">0</b></span>
+      </div>
+    </div>
+  </header>
+
+  <section class="live-status-strip" aria-label="{{ _('实时服务状态') }}">
+    <div class="live-status-item">
+      <span class="live-status-icon stream-icon" aria-hidden="true"></span>
+      <span>
+        <small>{{ _('SSE 数据流') }}</small>
+        <strong id="live-connection" role="status" aria-live="polite" data-state="connecting">{{ _('连接中') }}</strong>
+      </span>
+    </div>
+    <div class="live-status-item">
+      <span class="live-status-icon writer-icon" aria-hidden="true"></span>
+      <span>
+        <small>{{ _('本机上传') }}</small>
+        <strong id="live-writer" role="status" aria-live="polite" data-state="unknown">{{ _('等待状态') }}</strong>
+      </span>
+    </div>
+    <div class="live-status-item live-status-hint">
+      <span class="live-status-icon shield-icon" aria-hidden="true"></span>
+      <span>
+        <small>{{ _('数据说明') }}</small>
+        <strong>{{ _('颜色反映同模式相对水平') }}</strong>
+      </span>
+    </div>
+  </section>
+
+  <section class="live-toolbar" aria-labelledby="live-sort-label">
+    <div class="live-toolbar-title">
+      <span id="live-sort-label">{{ _('双方统一排序') }}</span>
+      <small id="live-sort-description" aria-live="polite">{{ _('按威胁从高到低') }}</small>
+    </div>
+    <div class="live-sort" role="group" aria-label="{{ _('双方玩家排序指标') }}">
+      <button type="button" data-sort="threat_score">{{ _('威胁') }}</button>
+      <button type="button" data-sort="winrate">{{ _('胜率') }}</button>
+      <button type="button" data-sort="kd">KD</button>
+      <button type="button" data-sort="kr">KR</button>
+      <button type="button" data-sort="average_score">{{ _('场均分') }}</button>
+      <button type="button" data-sort="battles" title="{{ _('战斗任务数，不是载具出击次数') }}">{{ _('任务数') }}</button>
+    </div>
+  </section>
+
+  <div class="live-grid">
+    {% for side, label, subtitle in (
+      ("friendly", "我方队伍", "友军"),
+      ("enemy", "敌方队伍", "敌军")
+    ) %}
+    <section
+      class="live-team"
+      data-side="{{ side }}"
+      aria-labelledby="live-team-{{ side }}"
+    >
+      <header class="live-team-head">
+        <div class="live-team-identity">
+          <span class="live-team-mark" aria-hidden="true"></span>
+          <span>
+            <small>{{ _(subtitle) }}</small>
+            <h2 id="live-team-{{ side }}">{{ _(label) }}</h2>
+          </span>
+        </div>
+        <div class="live-team-summary">
+          <span data-team-ready>{{ _('{ready} 就绪', ready=0) }}</span>
+          <strong data-team-count>{{ _('玩家：{count}', count=0) }}</strong>
+        </div>
+      </header>
+
+      <div class="live-table-viewport" tabindex="0" aria-label="{{ _('{team}玩家统计表，可横向滚动', team=_(label)) }}">
+        <table class="live-table">
+          <caption class="sr-only">{{ _('{team}玩家实时战绩，点击表头可同时排序双方队伍', team=_(label)) }}</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="grade-column">
+                <button type="button" data-sort="threat_score" aria-label="{{ _('按威胁等级排序') }}">{{ _('威胁') }}</button>
+              </th>
+              <th scope="col" class="player-column">{{ _('玩家') }}</th>
+              <th scope="col">
+                <button type="button" data-sort="winrate" aria-label="{{ _('按胜率排序按钮') }}">{{ _('胜率') }}</button>
+              </th>
+              <th scope="col">
+                <button type="button" data-sort="kd" aria-label="{{ _('按 KD 排序') }}">KD</button>
+              </th>
+              <th scope="col">
+                <button type="button" data-sort="kr" aria-label="{{ _('按 KR 排序') }}">KR</button>
+              </th>
+              <th scope="col">
+                <button type="button" data-sort="average_score" aria-label="{{ _('按场均分排序') }}">{{ _('场均分') }}</button>
+              </th>
+              <th scope="col">
+                <button type="button" data-sort="battles" aria-label="{{ _('按任务数排序') }}" title="{{ _('战斗任务数，不是载具出击次数') }}">{{ _('任务') }}</button>
+              </th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="live-empty" role="status">
+        <span class="live-empty-radar" aria-hidden="true"></span>
+        <strong>{{ _('等待计分板名单') }}</strong>
+        <small>{{ _('8111 确认开局后，按住计分板键（默认 Tab）即可读取双方玩家') }}</small>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+
+  <section id="live-analysis" class="live-analysis" data-state="waiting" aria-labelledby="live-analysis-title">
+    <header class="live-analysis-head">
+      <div>
+        <span class="live-ai-mark" aria-hidden="true">AI</span>
+        <span>
+          <small>{{ _('战术简报') }}</small>
+          <h2 id="live-analysis-title">{{ _('AI 战局简报') }}</h2>
+        </span>
+      </div>
+      <span id="live-analysis-state" class="live-analysis-state">{{ _('等待数据') }}</span>
+    </header>
+
+    <div id="live-analysis-placeholder" class="live-analysis-placeholder">
+      <span aria-hidden="true">◇</span>
+      <div>
+        <strong>{{ _('战术摘要将在这里出现') }}</strong>
+        <p>{{ _('双方战绩完成后，可展示高威胁玩家、重点载具与交战建议。') }}</p>
+      </div>
+    </div>
+
+    <div id="live-analysis-content" class="live-analysis-content" hidden>
+      <p id="live-analysis-summary" class="live-analysis-summary"></p>
+      <ol id="live-analysis-threats" class="live-threat-list"></ol>
+      <ul id="live-analysis-warnings" class="live-analysis-warnings"></ul>
+    </div>
+  </section>
+
+  {% if is_owner %}
+  <form class="live-visibility" method="post" action="/live/{{ session_id }}/visibility">
+    {% if visibility == 'private' %}
+    <input type="hidden" name="visibility" value="members">
+    <span>{{ _('这局已上锁，只有你能看。') }}</span>
+    <button type="submit">{{ _('开放给登录用户') }}</button>
+    {% else %}
+    <input type="hidden" name="visibility" value="private">
+    <span>{{ _('这局对登录用户可见，并出现在「正在进行」列表里。') }}</span>
+    <button type="submit">{{ _('上锁') }}</button>
+    {% endif %}
+  </form>
+  {% endif %}
+
+  <p class="live-footnote">
+    {{ _('数据来自本机计分板识别与服务器战绩缓存；灰色状态表示该玩家暂时无法参与指标比较。') }}
+  </p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/live.js?v={{ v }}"></script>
+{% endblock %}

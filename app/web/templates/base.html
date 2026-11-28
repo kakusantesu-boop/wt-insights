@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="{{ locale }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ _('水表鸡') }}{% endblock %}</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css?v={{ v }}">
+<script{% if csp_nonce %} nonce="{{ csp_nonce }}"{% endif %}>
+  // 在首屏绘制前定主题，避免深浅闪烁
+  (function () {
+    var t = localStorage.getItem('theme');
+    if (t) document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="brand" href="/"><span class="dot"></span>{{ _('水表鸡') }}</a>
+    <nav class="nav">
+      <a href="/" class="{{ 'on' if page == 'home' }}">{{ _('查询') }}</a>
+      <a href="/leaderboard" class="{{ 'on' if page == 'leaderboard' }}">{{ _('排行') }}</a>
+      <a href="/compare" class="{{ 'on' if page == 'compare' }}">{{ _('对比') }}</a>
+      <a href="/live" class="{{ 'on' if page == 'live' }}">{{ _('对局') }}</a>
+    </nav>
+    <span class="spacer"></span>
+    {% block topsearch %}
+    <form class="search" action="/search" method="get">
+      <input name="q" placeholder="{{ _('昵称或 userid') }}" value="{{ q or '' }}" autocomplete="off">
+      <button type="submit">{{ _('查询') }}</button>
+    </form>
+    {% endblock %}
+    {% if user %}
+    <a class="account-link" href="/account" title="{{ _('配额与设备令牌') }}">{{ user.username }}</a>
+    {% else %}
+    <a class="account-link" href="/login">{{ _('登录') }}</a>
+    {% endif %}
+    <details class="language-picker">
+      <summary title="{{ _('语言') }}" aria-label="{{ _('语言') }}">{{ {'zh-CN': '中文', 'en': 'EN', 'ru': 'RU'}[locale] }}</summary>
+      <ul>
+        {% for language in languages %}
+        <li><a href="{{ language.href }}" lang="{{ language.locale }}"
+               {% if language.locale == locale %}aria-current="true"{% endif %}>{{ language.label }}</a></li>
+        {% endfor %}
+      </ul>
+    </details>
+    <button class="theme-toggle" id="theme-toggle" title="{{ _('切换主题') }}" aria-label="{{ _('切换主题') }}">◐</button>
+  </div>
+</header>
+
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+
+<script type="application/json" id="website-messages">{{ client_messages|tojson }}</script>
+<script src="/static/app.js?v={{ v }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

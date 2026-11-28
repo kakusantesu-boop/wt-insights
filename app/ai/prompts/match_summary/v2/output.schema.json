@@ -1,0 +1,120 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "enemy_threats",
+    "data_warnings",
+    "overall_confidence"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "enemy_threats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "userid",
+          "name",
+          "risk",
+          "confidence",
+          "sample_missions",
+          "reasons",
+          "notable_vehicles",
+          "advice"
+        ],
+        "properties": {
+          "userid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ]
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notable_vehicles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "reason"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "advice": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "description": "对该判断的置信度，由样本量决定：≥100 场可 high，20-99 medium，<20 必须 low"
+          },
+          "sample_missions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "该玩家在当前模式下的任务数，取自输入，不得推算"
+          }
+        }
+      }
+    },
+    "data_warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "overall_confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ],
+      "description": "整份摘要的可信度，取所列玩家中最低的 confidence"
+    }
+  }
+}

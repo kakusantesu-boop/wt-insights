@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ _('对比') }} · {{ _('水表鸡') }}{% endblock %}
+
+{% block content %}
+<div class="section">
+  <h1 style="font-size:22px; letter-spacing:-0.02em; margin:22px 0 14px">{{ _('玩家对比') }}</h1>
+  <form class="search" action="/compare" method="get">
+    <input name="a" placeholder="{{ _('玩家 A 的 userid') }}" value="{{ a or '' }}" autocomplete="off">
+    <input name="b" placeholder="{{ _('玩家 B 的 userid') }}" value="{{ b or '' }}" autocomplete="off">
+    <button type="submit">{{ _('对比') }}</button>
+  </form>
+</div>
+
+{% if pair %}
+{# ---- 模式级并排 ---- #}
+{% for m in modes %}
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _(m.label ~ '战斗') }}</h2>
+    <span class="sub">{{ m.short }}</span>
+  </div>
+  <div class="scroll">
+    <table class="data">
+      <thead><tr>
+        <th>{{ _('指标') }}</th>
+        <th>{{ pair.a.header.nickname }}</th>
+        <th>{{ pair.b.header.nickname }}</th>
+        <th>{{ _('差值') }}</th>
+      </tr></thead>
+      <tbody>
+      {% for row in m.rows %}
+        <tr>
+          <td class="t">{{ _(row.label) }}</td>
+          <td>{{ row.a }}</td>
+          <td>{{ row.b }}</td>
+          <td class="{{ 'wr-good' if row.better == 'a' else ('wr-bad' if row.better == 'b' else '') }}">
+            {{ row.diff }}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+{# ---- 共同载具 ---- #}
+{% if shared %}
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('共同载具') }}</h2>
+    <span class="sub">{{ _('双方都开过的 {count} 辆，按出击合计排序', count=num(shared|length)) }}</span>
+  </div>
+  <div class="scroll">
+    <table class="data">
+      <thead><tr>
+        <th>{{ _('载具') }}</th>
+        <th>{{ _('A 出击') }}</th><th>{{ _('A 胜率') }}</th><th>A K/D</th>
+        <th>{{ _('B 出击') }}</th><th>{{ _('B 胜率') }}</th><th>B K/D</th>
+      </tr></thead>
+      <tbody>
+      {% for s in shared %}
+        <tr>
+          <td class="t">
+            <span class="unit-cell">
+              <i class="mode-pip" style="background: var(--mode-{{ s.mode }})"></i>
+              {# 中文名走 queries.vehicles 已算好的三级回退；悬浮显示全称，
+                 没中文的弱化显示，和玩家页保持同一套呈现 #}
+              <span class="unit-name{{ ' untranslated' if s.a.untranslated }}"
+                    title="{{ vehicle_name(s.a, full=true) }}">{{ vehicle_name(s.a) }}</span>
+            </span>
+          </td>
+          <td>{{ '{:,}'.format(s.a.spawns) }}</td>
+          <td class="{{ 'wr-good' if s.a.winrate and s.b.winrate and s.a.winrate > s.b.winrate }}">
+            {{ s.a.winrate if s.a.winrate is not none else '—' }}</td>
+          <td>{{ s.a.kd if s.a.kd is not none else '—' }}</td>
+          <td>{{ '{:,}'.format(s.b.spawns) }}</td>
+          <td class="{{ 'wr-good' if s.a.winrate and s.b.winrate and s.b.winrate > s.a.winrate }}">
+            {{ s.b.winrate if s.b.winrate is not none else '—' }}</td>
+          <td>{{ s.b.kd if s.b.kd is not none else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% elif a or b %}
+<div class="panel section">
+  <div class="empty">
+    <h3>{{ error or _(_('需要两个都已收录的玩家')) }}</h3>
+    <p>{{ _('先分别访问 {path} 把两个玩家抓进库，再回来对比。', path='/p/<userid>') }}</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

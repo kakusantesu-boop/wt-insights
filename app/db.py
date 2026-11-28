@@ -1,0 +1,179 @@
+"""SQLite 连接与建表。
+
+选 SQLite 而非 MariaDB 的理由：这个量级（几百到几千玩家、百 MB 级）SQLite 绰绰有余，
+而且常驻内存接近零、备份就是复制一个文件——部署在已经跑满服务的小 VPS 上，
+省下的 400MB 比什么都实在。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_DB_PATH = os.environ.get("WT_DB", "data/wt.sqlite3")
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "sql" / "schema.sqlite.sql"
+
+#: 玩家数据超过这个时长就重新去 Gaijin 抓
+DEFAULT_TTL_HOURS = float(os.environ.get("WT_TTL_HOURS", "6"))
+
+#: 抓取失败后多久才允许再试，避免对着不存在的 userid 反复打
+FAILURE_BACKOFF_MINUTES = 30
+
+TIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def now_text() -> str:
+    return datetime.now(timezone.utc).strftime(TIME_FMT)
+
+
+def parse_time(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    try:
+        return datetime.strptime(text, TIME_FMT).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
+    db_path = Path(path or DEFAULT_DB_PATH)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    _migrate_live_player(conn)
+    _migrate_lookup_result_packet(conn)
+    _migrate_live_session_owner(conn)
+
+
+def _migrate_live_player(conn: sqlite3.Connection) -> None:
+    """Apply the small additive live-table migration to existing SQLite files."""
+
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(live_player)")
+    }
+    if "stats_state" not in columns:
+        conn.execute(
+            "ALTER TABLE live_player "
+            "ADD COLUMN stats_state TEXT NOT NULL DEFAULT 'pending'"
+        )
+        conn.execute(
+            """UPDATE live_player
+               SET stats_state = CASE
+                 WHEN resolution_state IN ('not_found', 'ambiguous', 'failed')
+                   THEN resolution_state
+                 WHEN user_id IS NULL THEN 'unresolved'
+                 ELSE 'pending'
+               END"""
+        )
+    if "last_error" not in columns:
+        conn.execute("ALTER TABLE live_player ADD COLUMN last_error TEXT")
+
+
+def _migrate_lookup_result_packet(conn: sqlite3.Connection) -> None:
+    """Add immutable completed-result storage to existing lookup databases."""
+
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(lookup_job)")
+    }
+    for name in ("result_json", "result_hash", "result_generated_at"):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE lookup_job ADD COLUMN {name} TEXT")
+
+
+def _migrate_live_session_owner(conn: sqlite3.Connection) -> None:
+    """给已有库补上对局归属与可见性。
+
+    历史行 owner_user_id 保持 NULL —— 那些是共享 key 时代的无主局，
+    读权限规则会让它们对谁都不可见，等保留期到自然清掉。
+    """
+
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(live_session)")
+    }
+    if "owner_user_id" not in columns:
+        conn.execute(
+            "ALTER TABLE live_session "
+            "ADD COLUMN owner_user_id INTEGER REFERENCES account_user(id)"
+        )
+    if "visibility" not in columns:
+        conn.execute(
+            "ALTER TABLE live_session "
+            "ADD COLUMN visibility TEXT NOT NULL DEFAULT 'members'"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_live_session_owner "
+        "ON live_session(owner_user_id)"
+    )
+
+
+@contextmanager
+def session(path: str | os.PathLike[str] | None = None):
+    conn = connect(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- 新鲜度
+
+def freshness(conn: sqlite3.Connection, userid: int) -> dict:
+    """这个玩家的数据有多新，以及现在该不该重抓。"""
+    row = conn.execute(
+        "SELECT datetime, fetch_failed_at, fetch_error FROM user WHERE id = ?",
+        (userid,),
+    ).fetchone()
+
+    if row is None:
+        return {"known": False, "stale": True, "age_hours": None,
+                "fetched_at": None, "reason": "从未抓取过"}
+
+    fetched = parse_time(row["datetime"])
+    failed = parse_time(row["fetch_failed_at"])
+    now = datetime.now(timezone.utc)
+
+    # 刚失败过就先别重试，免得对着坏 userid 反复打
+    if failed and now - failed < timedelta(minutes=FAILURE_BACKOFF_MINUTES):
+        return {"known": True, "stale": False, "fetched_at": row["datetime"],
+                "age_hours": (now - fetched).total_seconds() / 3600 if fetched else None,
+                "reason": f"最近抓取失败（{row['fetch_error']}），退避中"}
+
+    if fetched is None:
+        return {"known": True, "stale": True, "age_hours": None,
+                "fetched_at": None, "reason": "有记录但没有抓取时间"}
+
+    age_hours = (now - fetched).total_seconds() / 3600
+    stale = age_hours >= DEFAULT_TTL_HOURS
+    return {
+        "known": True,
+        "stale": stale,
+        "age_hours": age_hours,
+        "fetched_at": row["datetime"],
+        "reason": (f"已过 {age_hours:.1f} 小时，超过 {DEFAULT_TTL_HOURS} 小时阈值"
+                   if stale else f"{age_hours:.1f} 小时前抓的，仍然新鲜"),
+    }
+
+
+def mark_failure(conn: sqlite3.Connection, userid: int, error: str) -> None:
+    """记下抓取失败，供退避判断。用户行可能还不存在。"""
+    conn.execute(
+        """INSERT INTO user (id, fetch_failed_at, fetch_error) VALUES (?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+               fetch_failed_at = excluded.fetch_failed_at,
+               fetch_error = excluded.fetch_error""",
+        (userid, now_text(), error[:300]),
+    )

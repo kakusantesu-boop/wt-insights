@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}{{ _('账号') }} · {{ _('水表鸡') }}{% endblock %}
+
+{% block content %}
+<header class="ident">
+  <div class="ident-main">
+    <h1>{{ user.username }}</h1>
+    {% if user.is_admin %}<span class="tag-clan">{{ _('管理员') }}</span>{% endif %}
+  </div>
+</header>
+
+{# 新签发的凭据只在这一次回显 —— 库里只存哈希，刷新后再也拿不到 #}
+{% if new_token %}
+<div class="panel section reveal">
+  <div class="panel-head"><h2>{{ _('设备令牌已生成') }}</h2>
+    <span class="sub">{{ _('只显示这一次，请立刻复制') }}</span></div>
+  <div class="pad"><code class="reveal-code">{{ new_token }}</code>
+    <p class="muted sm">{{ _('填进配套客户端的配置里。丢失只能吊销后重新生成。') }}</p></div>
+</div>
+{% endif %}
+{% if new_invite %}
+<div class="panel section reveal">
+  <div class="panel-head"><h2>{{ _('邀请码已生成') }}</h2><span class="sub">{{ _('30 天内有效，限用一次') }}</span></div>
+  <div class="pad"><code class="reveal-code">{{ new_invite }}</code>
+    <p class="muted sm">{{ _('注册链接') }} <span class="num">/register?invite={{ new_invite }}</span></p></div>
+</div>
+{% endif %}
+
+<div class="cols-2">
+  <div class="panel">
+    <div class="panel-head"><h2>{{ _('今日抓取配额') }}</h2><span class="sub">{{ _('UTC 00:00 重置') }}</span></div>
+    <div class="pad">
+      <div class="quota-hero">
+        <span class="v">{{ quota.left }}</span><span class="u">/ {{ quota.limit }}</span>
+      </div>
+      <div class="mcard-bar">
+        <i style="width: {{ (100 * quota.used / quota.limit) if quota.limit else 0 }}%;
+                  background: var(--mode-historical)"></i>
+      </div>
+      <p class="muted sm" style="margin-top:9px">
+        {{ _('已用 {used} 次。配额只计算新抓取和过期数据刷新。', used=num(quota.used)) }}
+      </p>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>{{ _('邀请码') }}</h2>
+      <span class="sub">{{ _('可发放') if user.is_admin else _('仅管理员可发放') }}</span></div>
+    <div class="pad">
+      {% if user.is_admin %}
+      <form method="post" action="/account/invite">
+        <button class="btn-filter" type="submit">{{ _('生成新邀请码') }}</button>
+      </form>
+      {% endif %}
+      {% if invites %}
+      <table class="data compact" style="margin-top:12px">
+        <thead><tr><th>{{ _('码') }}</th><th>{{ _('状态') }}</th><th>{{ _('创建') }}</th></tr></thead>
+        <tbody>
+        {% for i in invites %}
+          <tr>
+            <td class="t"><span class="num">{{ i.code }}</span></td>
+            <td>{{ _('已使用') if i.used_by else _('未使用') }}</td>
+            <td>{{ i.created_at[:10] }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% elif not user.is_admin %}
+      <p class="muted sm">{{ _('向管理员索取邀请码后可邀请他人。') }}</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('设备令牌') }}</h2>
+    <span class="sub">{{ _('给配套客户端用 · 与网页登录是两套独立凭据') }}</span>
+  </div>
+  <div class="pad">
+    <form method="post" action="/account/device" class="search">
+      <input name="label" placeholder="{{ _('备注，例如「主力台式机」') }}" maxlength="64">
+      <button type="submit">{{ _('生成令牌') }}</button>
+    </form>
+    <p class="muted sm" style="margin-top:8px">
+      {{ _('设备令牌可以单独吊销。') }}
+    </p>
+  </div>
+
+  {% if devices %}
+  <div class="scroll">
+    <table class="data compact">
+      <thead><tr><th>{{ _('备注') }}</th><th>{{ _('创建') }}</th><th>{{ _('最后使用') }}</th><th>{{ _('状态') }}</th><th></th></tr></thead>
+      <tbody>
+      {% for d in devices %}
+        <tr>
+          <td class="t">{{ d.label or _('(无备注)') }}</td>
+          <td>{{ d.created_at[:16] }}</td>
+          <td>{{ d.last_used_at[:16] if d.last_used_at else '—' }}</td>
+          <td class="{{ 'wr-bad' if d.revoked_at }}">{{ _('已吊销') if d.revoked_at else _('有效') }}</td>
+          <td>
+            {% if not d.revoked_at %}
+            <form method="post" action="/account/device/{{ d.id }}/revoke">
+              <button class="btn-plain" type="submit">{{ _('吊销') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('我的对局') }}</h2>
+    <span class="sub">{{ _('含已结束的，方便回看') }}</span>
+  </div>
+  {% if live_sessions %}
+  <div class="scroll">
+    <table class="data compact">
+      <thead><tr><th>{{ _('对局') }}</th><th>{{ _('地图') }}</th><th>{{ _('状态') }}</th><th>{{ _('开始') }}</th><th></th></tr></thead>
+      <tbody>
+      {% for item in live_sessions %}
+        <tr>
+          <td class="t">{{ battle_name(item) }}{% if item.visibility == 'private' %} 🔒{% endif %}</td>
+          <td>{{ item.map_name or '—' }}</td>
+          <td>{{ _('进行中') if item.state != 'ended' else _('已结束') }}</td>
+          <td>{{ item.started_at[:16] if item.started_at else '—' }}</td>
+          <td><a href="/live/{{ item.session_id }}">{{ _('查看') }}</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="pad"><p class="muted sm">{{ _('还没有对局记录。') }}</p></div>
+  {% endif %}
+</div>
+
+<div class="section">
+  <form method="post" action="/logout">
+    <button class="btn-plain" type="submit">{{ _('退出登录') }}</button>
+  </form>
+</div>
+{% endblock %}

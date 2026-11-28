@@ -1,0 +1,35 @@
+# This template is intentionally unusable until it is calibrated against an
+# actual War Thunder scoreboard screenshot from the selected monitor.
+version: 1
+calibrated: false
+profile_name: uncalibrated
+expected_width:
+expected_height:
+ui_scale_percent:
+
+# Exact is the safe default for a manual ROI override. Only change this after
+# verifying that the game's UI scales from the complete viewport as declared.
+scaling:
+  mode: exact
+  anchor: top_left
+  min_factor: 1.0
+  max_factor: 1.0
+# Reference-profile example:
+# scaling:
+#   mode: uniform_height
+#   anchor: top_center
+#   min_factor: 0.4
+#   max_factor: 2.0
+
+# War Thunder normally shows the friendly team on the left and the enemy on
+# the right. Swap these values if a captured sample proves otherwise.
+left_side: friendly
+right_side: enemy
+
+# Add one normalized name rectangle per visible scoreboard row, top to bottom:
+# - left: 0.1000
+#   top: 0.2000
+#   right: 0.3000
+#   bottom: 0.2250
+left_slots: []
+right_slots: []

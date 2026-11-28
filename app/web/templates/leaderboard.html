@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ _('排行') }} · {{ _('水表鸡') }}{% endblock %}
+
+{% block content %}
+<div class="section">
+  <h1 style="font-size:22px; letter-spacing:-0.02em; margin:22px 0 6px">{{ _('载具排行') }}</h1>
+  <p class="muted" style="margin:0 0 14px; font-size:13px">
+    {{ _('本排行基于站内收录的 {count} 名玩家。', count=num(player_count)) }}
+  </p>
+  <form class="search" action="/leaderboard" method="get">
+    <input name="unit" placeholder="{{ _('载具名称或内部名，留空则不限') }}" value="{{ unit or '' }}" autocomplete="off">
+    <input name="min_spawns" value="{{ min_spawns }}" style="min-width:110px" title="{{ _('最少出击数') }}">
+    <button type="submit">{{ _('筛选') }}</button>
+  </form>
+  <div class="table-tools" style="border:none; padding-left:0">
+    {% for m in modes %}
+    <a class="chip {{ 'on' if m.mode == mode }}"
+       href="/leaderboard?mode={{ m.mode }}&unit={{ (unit or '')|urlencode }}&min_spawns={{ min_spawns }}">
+      <i style="background: var(--mode-{{ m.mode }})"></i>{{ _(m.label) }}
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('按胜率排序') }}</h2>
+    <span class="sub">{{ _('出击 ≥ {count}', count=num(min_spawns)) }}</span>
+  </div>
+  {% if rows %}
+  <div class="scroll">
+    <table class="data">
+      <thead><tr>
+        <th>#</th><th>{{ _('玩家') }}</th><th>{{ _('载具') }}</th>
+        <th>{{ _('出击') }}</th><th>{{ _('胜率') }}</th><th>K/D</th><th>{{ _('击杀') }}</th>
+      </tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="t muted">{{ loop.index }}</td>
+          <td class="t"><a href="/p/{{ r.userid }}">{{ r.nickname or r.userid }}</a></td>
+          <td class="t"><span class="unit-name{{ ' untranslated' if r.untranslated }}"
+                     title="{{ vehicle_name(r, full=true) }}">{{ vehicle_name(r) }}</span></td>
+          <td>{{ '{:,}'.format(r.spawns) }}</td>
+          <td class="{{ 'wr-good' if r.winrate >= 60 else ('wr-bad' if r.winrate < 40 else '') }}">
+            {{ r.winrate }}</td>
+          <td>{{ r.kd if r.kd is not none else '—' }}</td>
+          <td>{{ '{:,}'.format(r.kills) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">
+    <h3>{{ _('没有符合条件的记录') }}</h3>
+    <p>{{ _('试着调低最少出击数，或换一个模式。') }}</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

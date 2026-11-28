@@ -1,0 +1,15 @@
+# Runtime deps for the Windows companion client. Server-only packages
+# (fastapi, uvicorn, argon2-cffi, python-multipart) are deliberately absent:
+# the client only reads localhost:8111 and OCRs the scoreboard.
+#
+# OCR deps live in requirements-ocr.txt -- large, and only needed in OCR mode.
+#
+# ASCII ONLY. pip decodes requirements files with the system locale encoding,
+# which is GBK on a Chinese Windows; UTF-8 comments here crash pip with
+# "UnicodeDecodeError: 'gbk' codec can't decode byte ...". Explanations in
+# Chinese belong in the tutorial, not in this file.
+
+requests>=2.32
+urllib3>=2.2
+PyYAML>=6.0
+jinja2>=3.1

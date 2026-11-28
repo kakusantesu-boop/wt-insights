@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ _('水表鸡') }} · {{ _('战雷玩家逐车战绩') }}{% endblock %}
+{% block topsearch %}{% endblock %}
+
+{% block content %}
+<div class="hero-search">
+  <h1>{{ _('逐车战绩查询') }}</h1>
+  <p>{{ _('每个玩家、每辆载具、每个模式的出击、胜率、K/D 与收益 —— 数据直接来自游戏后端') }}</p>
+  <form class="search" action="/search" method="get">
+    <input name="q" value="{{ q or '' }}" placeholder="{{ _('输入昵称或 userid') }}" autocomplete="off" autofocus>
+    <button type="submit">{{ _('查询') }}</button>
+  </form>
+</div>
+
+{% if results is not none %}
+<div class="panel section">
+  <div class="panel-head"><h2>{{ _('搜索结果') }}</h2><span class="sub">“{{ q }}”</span></div>
+  {% if results %}
+  <div class="player-list">
+    {% for r in results %}
+    <a href="/p/{{ r.id }}">
+      <span class="nm">{{ r.nickname or _('(未知昵称)') }}</span>
+      {% if r.clan_tag %}<span class="clan-tag" style="margin:0">{{ r.clan_tag }}</span>{% endif %}
+      <span class="spacer"></span>
+      <span class="id">{{ r.id }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><p class="muted">{{ _('库里没有匹配的玩家') }}</p></div>
+  {% endif %}
+</div>
+
+{# ---- Gaijin 前缀搜索候选 ---- #}
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('Gaijin 搜索结果') }}</h2>
+    <span class="sub">{{ _('昵称前缀匹配 · 点击即抓取该玩家') }}</span>
+  </div>
+  {% if remote %}
+  <div class="player-list">
+    {% for r in remote %}
+    <a href="/p/{{ r.userid }}">
+      <span class="nm">{{ r.nick }}</span>
+      <span class="spacer"></span>
+      <span class="muted sm">{{ _('未收录 · 点击抓取') }}</span>
+      <span class="id">{{ r.userid }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% elif remote_error == "ANON" %}
+  <div class="empty">
+    <h3>{{ _('需要登录才能搜索新玩家') }}</h3>
+    <p>{{ _('按昵称搜索会调用 Gaijin 接口并消耗抓取配额，因此仅对已登录用户开放。未登录时可以浏览库内已收录的所有玩家数据。') }}</p>
+  </div>
+  {% elif remote_error %}
+  <div class="empty">
+    <h3>{{ _('搜索服务暂时不可用') }}</h3>
+  </div>
+  {% else %}
+  <div class="empty">
+    <h3>{{ _('没有以「{query}」开头的玩家', query=q) }}</h3>
+    <p>{{ _('Gaijin 只匹配昵称开头。例如，搜「EAGLE」能找到「EAGLE_PILOT」。也可以直接输入 userid。') }}</p>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if players %}
+<div class="panel section">
+  <div class="panel-head">
+    <h2>{{ _('已收录玩家') }}</h2><span class="sub">{{ _('按总出击排序') }}</span>
+  </div>
+  <div class="player-list">
+    {% for p in players %}
+    <a href="/p/{{ p.id }}">
+      <span class="nm">{{ p.nickname or _('(未知)') }}</span>
+      {% if p.clan_tag %}<span class="clan-tag" style="margin:0">{{ p.clan_tag }}</span>{% endif %}
+      <span class="spacer"></span>
+      <span class="num muted" style="font-size:12.5px">
+        {{ _('出击：{count}', count=num(p.spawns or 0)) }}</span>
+      <span class="id">{{ p.id }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

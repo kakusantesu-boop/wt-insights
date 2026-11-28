@@ -1,0 +1,74 @@
+WT Insights Companion — Windows guide
+=====================================
+
+Companion reads War Thunder's local interface on port 8111 and recognizes
+player names or numeric IDs on the scoreboard. The configured WT Insights
+server looks up player statistics and displays the match in your browser.
+
+First run
+---------
+
+1. Install Python 3.11 or later from https://www.python.org/downloads/.
+   Select “Add python.exe to PATH” in the installer.
+2. Extract the entire archive into a writable folder. Edit companion.yaml
+   and set server.base_url to your WT Insights site. Use HTTPS for a remote
+   site. HTTP is supported for a server on the same computer.
+3. Open /account on that site, for example https://wt.example.com/account.
+   Sign in and create a device token. Copy the value beginning with wtd_.
+   The account page shows the full token once.
+4. Run 启动水表鸡.exe. On first run it creates .venv, installs dependencies
+   and asks for the device token. It stores the token in token.txt inside
+   the extracted folder. Treat this file as a credential.
+5. Start War Thunder and enter a match. Keep the game in the foreground
+   and hold the scoreboard key (Tab by default) until the local console
+   shows a roster and a successful upload. Use “Open match panel” to view
+   the teams. Your account can also open /live directly on the server.
+
+The local console offers Chinese, English, and Russian in its header. The
+launcher uses the Windows locale by default. To choose English explicitly
+from PowerShell in the extracted folder, run:
+
+    $env:WT_COMPANION_LANG = 'en'
+    .\启动水表鸡.exe
+
+Use zh-CN for Simplified Chinese or ru for Russian. Close the console
+window running the launcher to stop capture. See the launcher's one-time
+loopback link if the local page does not open automatically.
+
+Recognition and settings
+------------------------
+
+The local console saves settings for the next launch, including resolution,
+UI scale, display number, and scoreboard key. Save, then restart Companion.
+The package includes calibration profiles for 2560×1600 at 75% and 100%.
+Other resolutions may derive a profile. Full-screen and borderless
+full-screen layouts are the intended capture targets. To check your setup:
+
+    .\.venv\Scripts\python.exe -m companion validate-ocr --config companion.yaml
+
+If you configure the game to display numeric player IDs, enable “Scoreboard
+shows numeric IDs” in the console and restart. This lets the server look up
+an ID directly, which avoids ambiguous nickname searches. Recognition does
+not substitute similar letters for digits.
+
+Privacy and troubleshooting
+---------------------------
+
+During normal recognition screenshots stay in local memory. Capture and
+calibration commands can explicitly write images to a location you choose.
+The client uploads the match context and roster data, including team, row,
+recognized name or ID, and recognition confidence. Your site keeps match
+records for seven days by default. By default signed-in users can view live
+matches. The match owner can lock their match from its detail page.
+
+- No 8111 connection. Start the game and check that local access to port
+  8111 works. Run .\.venv\Scripts\python.exe -m companion probe.
+- Waiting for the scoreboard. Keep War Thunder in the foreground, verify
+  the configured key and monitor, and hold the key down for multiple reads.
+- Invalid or revoked token. Revoke the old token on the account page, delete
+  the local token.txt, then run the launcher and paste a new token.
+- Local settings no longer fit. Run
+  .\.venv\Scripts\python.exe -m companion reset-local-settings
+  to remove local overrides, then restart the launcher.
+- Launcher window closes immediately. Run it from PowerShell to keep the
+  error visible. Keep credentials out of copied logs.

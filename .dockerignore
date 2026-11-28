@@ -1,0 +1,12 @@
+*
+!requirements.txt
+!app/
+!app/**
+!sql/
+!sql/**
+!fetch.py
+!manage.py
+!nickname_text.py
+!backup.py
+**/__pycache__/
+**/*.pyc

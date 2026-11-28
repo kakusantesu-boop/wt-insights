@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ _('正在进行') }} · {{ _('水表鸡') }}{% endblock %}
+
+{% block content %}
+<link rel="stylesheet" href="/static/live.css?v={{ v }}">
+
+<h1 class="live-index-title">{{ _('正在进行的对局') }}</h1>
+
+{% if sessions %}
+<ul class="live-index-list">
+  {% for item in sessions %}
+  <li class="live-index-item{% if item.is_mine %} is-mine{% endif %}">
+    <a href="/live/{{ item.session_id }}">
+      <span class="live-index-owner">
+        {{ item.owner_username }}{% if item.is_mine %}{{ _('（我）') }}{% endif %}
+      </span>
+      <span class="live-index-meta">
+        {{ battle_name(item) }}
+        {% if item.map_name %} · {{ item.map_name }}{% endif %}
+        · {{ _('识别 {recognized} / 就绪 {ready}', recognized=num(item.recognized), ready=num(item.ready)) }}
+      </span>
+      {% if item.visibility == 'private' %}
+      <span class="live-index-lock" title="{{ _('已上锁，只有你能看') }}">🔒</span>
+      {% endif %}
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="live-index-empty">
+  {{ _('现在没有进行中的对局。开一局并让 Companion 跑起来，这里就会出现。') }}
+</p>
+{% endif %}
+{% endblock %}

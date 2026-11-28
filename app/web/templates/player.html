@@ -1,0 +1,348 @@
+{% extends "base.html" %}
+{% block title %}{{ header.nickname }} · {{ _('水表鸡') }}{% endblock %}
+
+{% block content %}
+{# ================= 身份条：三块共用 ================= #}
+<header class="ident">
+  <div class="ident-main">
+    <h1>{{ header.nickname }}</h1>
+    {% if header.clan_tag %}
+    <span class="tag-clan" title="{{ header.clan_name }}">{{ header.clan_tag }}</span>
+    {% endif %}
+  </div>
+  <dl class="ident-meta">
+    <div><dt>ID</dt><dd class="num">{{ header.id }}</dd></div>
+    {% if header.register_day %}<div><dt>{{ _('注册日期') }}</dt><dd class="num">{{ header.register_day[:10] }}</dd></div>{% endif %}
+    {% if header.last_day %}<div><dt>{{ _('最后在线') }}</dt><dd class="num">{{ header.last_day[:10] }}</dd></div>{% endif %}
+    <div><dt>{{ _('数据') }}</dt><dd>
+      <span class="dot-fresh {{ 'stale' if fresh.stale }}"></span>
+      {% if fresh.age_hours is not none %}{{ _('{hours} 小时前', hours=num(fresh.age_hours, 1)) }}{% else %}{{ _('刚刚') }}{% endif %}
+    </dd></div>
+  </dl>
+</header>
+
+{# ================= 三块切换 ================= #}
+<nav class="tabs" role="tablist">
+  <button class="tab on" data-tab="overview" role="tab">{{ _('总览') }}</button>
+  <button class="tab" data-tab="heatmap" role="tab">{{ _('热力图') }}</button>
+  <button class="tab" data-tab="vehicles" role="tab">{{ _('载具') }} <span class="n">{{ vehicles|length }}</span></button>
+</nav>
+
+<!-- ─────────────────────────── 总览 ─────────────────────────── -->
+<section class="tab-panel on" id="panel-overview">
+
+  <div class="mode-cards">
+    {% for m in totals %}
+    <article class="mcard" style="--accent: var(--mode-{{ m.mode }})">
+      <header><b>{{ _(m.label ~ '战斗') }}</b><span class="chip-sm">{{ _(m.short) }}</span></header>
+      <div class="mcard-hero">
+        <span class="v">{{ m.winrate if m.winrate is not none else '—' }}</span><span class="u">%</span>
+      </div>
+      <p class="mcard-sub">{{ _('胜场 {wins} / 任务 {missions}', wins=num(m.victories), missions=num(m.missions)) }}</p>
+      <dl class="mcard-stats">
+        <div><dt>K/D</dt><dd>{{ m.kd if m.kd is not none else '—' }}</dd></div>
+        <div><dt title="{{ _('击杀 ÷ 出击') }}">K/R</dt><dd>{{ m.kr if m.kr is not none else '—' }}</dd></div>
+        <div><dt>{{ _('出击') }}</dt><dd>{{ '{:,}'.format(m.spawns) }}</dd></div>
+      </dl>
+      <div class="mcard-bar">
+        <i style="width: {{ (100 * m.spawns / total_spawns) if total_spawns else 0 }}%;
+                  background: var(--mode-{{ m.mode }})"></i>
+      </div>
+      <p class="mcard-share">{{ _('占总出击 {share}%', share=num(100 * m.spawns / total_spawns if total_spawns else 0, 1)) }}</p>
+    </article>
+    {% endfor %}
+  </div>
+
+  <div class="cols-2">
+    {# ---- 兵种战力 ---- #}
+    <div class="panel">
+      <div class="panel-head">
+        <h2>{{ _('兵种战力') }}</h2>
+        <span class="sub">{{ _('{mode} · 按出击排序', mode=mode_name(heat_mode, full=true)) }}</span>
+      </div>
+      <div class="scroll">
+        <table class="data compact">
+          <thead><tr>
+            <th>{{ _('兵种') }}</th><th>{{ _('任务') }}</th><th>{{ _('出击') }}</th><th>{{ _('胜率') }}</th><th>K/D</th><th>K/R</th>
+          </tr></thead>
+          <tbody>
+          {% for c in classes[:12] %}
+            <tr>
+              <td class="t">
+                <span class="cls-name">{{ _(c.cls) }}</span>
+                <span class="cls-domain">{{ _(c.domain) }}</span>
+              </td>
+              <td class="bar-cell" data-v="{{ c.missions }}">
+                <span class="bar" style="width: {{ (100 * c.missions / classes[0].missions) if classes and classes[0].missions else 0 }}%"></span>
+                <span>{{ '{:,}'.format(c.missions) }}</span>
+              </td>
+              <td>{{ '{:,}'.format(c.spawns) }}</td>
+              <td class="{{ 'wr-good' if c.winrate and c.winrate >= 55 else ('wr-bad' if c.winrate and c.winrate < 45 else '') }}">
+                {{ c.winrate if c.winrate is not none else '—' }}</td>
+              <td>{{ c.kd if c.kd is not none else '—' }}</td>
+              <td>{{ c.kr if c.kr is not none else '—' }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    {# ---- 各国概览 ---- #}
+    <div class="panel">
+      <div class="panel-head">
+        <h2>{{ _('各系概览') }}</h2>
+        <span class="sub">{{ _('拥有 / 精英化 / 战绩') }}</span>
+      </div>
+      <div class="scroll">
+        <table class="data compact">
+          <thead><tr>
+            <th>{{ _('国系') }}</th><th>{{ _('拥有') }}</th><th>{{ _('精英') }}</th><th>{{ _('精英率') }}</th><th>{{ _('任务') }}</th><th>{{ _('胜率') }}</th><th>K/D</th>
+          </tr></thead>
+          <tbody>
+          {% for n in nations %}
+            <tr>
+              <td class="t"><b>{{ _(n.label) }}</b></td>
+              <td>{{ n.total }}</td>
+              <td>{{ n.elite }}</td>
+              <td class="bar-cell" data-v="{{ n.elite_pct }}">
+                <span class="bar" style="width: {{ n.elite_pct }}%; background: var(--mode-simulation)"></span>
+                <span>{{ '%.1f'|format(n.elite_pct) }}%</span>
+              </td>
+              <td>{{ '{:,}'.format(n.missions) }}</td>
+              <td class="{{ 'wr-good' if n.winrate and n.winrate >= 55 else ('wr-bad' if n.winrate and n.winrate < 45 else '') }}">
+                {{ n.winrate if n.winrate is not none else '—' }}</td>
+              <td>{{ n.kd if n.kd is not none else '—' }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {# ---- 主力载具 ---- #}
+  {% if top %}
+  <div class="panel">
+    <div class="panel-head"><h2>{{ _('主力载具') }}</h2><span class="sub">{{ _('{mode}出击最多的 {count} 辆', mode=mode_name(heat_mode, full=true), count=num(top|length)) }}</span></div>
+    <div class="topgrid">
+      {% for t in top %}
+      <div class="topcard">
+        <div class="topcard-head">
+          <b>{{ vehicle_name(t) }}</b>
+          <span class="sub">{{ _(t.country_zh) }} · {{ _(t.vehicle_class_zh) if t.vehicle_class_zh else '—' }}</span>
+        </div>
+        <dl>
+          <div><dt>{{ _('任务') }}</dt><dd>{{ '{:,}'.format(t.missions) }}</dd></div>
+          <div><dt>{{ _('胜率') }}</dt><dd class="{{ 'wr-good' if t.winrate and t.winrate >= 55 }}">{{ t.winrate }}%</dd></div>
+          <div><dt>K/D</dt><dd>{{ t.kd if t.kd is not none else '—' }}</dd></div>
+        </dl>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if trend %}
+  <div class="panel">
+    <div class="panel-head">
+      <h2>{{ _('胜率趋势') }}</h2><span class="sub">{{ _('快照：{count}', count=num(trend.points)) }}</span>
+    </div>
+    <div class="pad">
+      {{ trend.svg|safe }}
+      <div class="legend">
+        {% for s in trend.series %}
+        <span><i style="background: var(--mode-{{ s.mode }})"></i>{{ _(s.label) }}
+          <b>{{ s.last }}%</b>{% if s.delta is not none %}
+          <em class="{{ 'wr-good' if s.delta > 0 else 'wr-bad' }}">{{ '+' if s.delta > 0 }}{{ s.delta }}</em>{% endif %}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ─────────────────────────── 热力图 ─────────────────────────── -->
+<section class="tab-panel" id="panel-heatmap">
+  {% if heat.rows %}
+  <div class="panel">
+    <div class="panel-head">
+      <h2>{{ _('BR × 国系 热力图') }}</h2>
+      <span class="sub" id="heat-formula">{{ _(heat.metrics.kd.formula) }}</span>
+    </div>
+
+    <div class="toolbar">
+      <div class="seg" id="heat-metric">
+        {% for key, m in heat.metrics.items() %}
+        <button class="{{ 'on' if key == 'kd' }}" data-metric="{{ key }}">{{ _(m.short) }}</button>
+        {% endfor %}
+      </div>
+      <div class="seg" id="heat-mode">
+        {% for m in modes %}
+        <a class="{{ 'on' if m.mode == heat_mode }}"
+           href="?mode={{ m.mode }}#heatmap">{{ _(m.label) }}</a>
+        {% endfor %}
+      </div>
+      <span class="spacer"></span>
+      <span class="muted sm">{{ _('出击次数：{count}', count=num(heat.spawns)) }}</span>
+    </div>
+
+    <div class="heat-wrap">
+      <table class="heat" id="heat-table"
+             data-ranges='{{ heat.ranges|tojson }}'>
+        <colgroup>
+          <col class="br-col">
+          {% for c in heat.countries %}<col>{% endfor %}
+        </colgroup>
+        <thead>
+          <tr><th class="corner">BR</th>
+          {% for c in heat.countries %}<th>{{ _(c.label) }}</th>{% endfor %}</tr>
+        </thead>
+        <tbody>
+        {% for r in heat.rows %}
+          <tr>
+            <th class="br">{{ r.label }}</th>
+            {% for cell in r.cells %}
+              {% if cell %}
+              <td class="hc"
+                  data-kd="{{ cell.kd if cell.kd is not none else '' }}"
+                  data-winrate="{{ cell.winrate if cell.winrate is not none else '' }}"
+                  data-kr="{{ cell.kr if cell.kr is not none else '' }}"
+                  data-missions="{{ cell.missions if cell.missions else '' }}"
+                  title="{{ r.label }} · {{ _(heat.countries[loop.index0].label) }}&#10;{{ _('载具：{vehicles} · 出击：{spawns}', vehicles=num(cell.vehicles), spawns=num(cell.spawns)) }}&#10;{{ _('击杀：{kills} / 死亡：{deaths}', kills=num(cell.kills), deaths=num(cell.deaths)) }}"><span></span></td>
+              {% else %}
+              <td class="hc empty"><span></span></td>
+              {% endif %}
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="heat-foot">
+      <div class="scalebar" id="heat-scale"><i></i><span class="lo"></span><span class="hi"></span></div>
+      <p class="muted sm">
+        {{ _('空白格表示该 BR 段没有该国载具的记录。每格先对原始计数求和，再计算比值。胜率按胜场除以总任务数（胜场加败场）计算。') }}
+      </p>
+    </div>
+  </div>
+  {% else %}
+  <div class="panel"><div class="empty">
+    <h3>{{ _(heat.error or '没有足够数据生成热力图') }}</h3>
+    <p>{{ _('热力图需要载具 BR。导入目录后，运行 {command} 应用目录。', command='manage.py apply-catalog') }}</p>
+  </div></div>
+  {% endif %}
+</section>
+
+<!-- ─────────────────────────── 载具 ─────────────────────────── -->
+<section class="tab-panel" id="panel-vehicles">
+  <div class="panel">
+    <div class="panel-head">
+      <h2>{{ _('逐车战绩') }}</h2><span class="sub">{{ _('点表头排序') }}</span>
+    </div>
+
+    <div class="toolbar">
+      <input id="unit-filter" placeholder="{{ _('搜载具名或内部名…') }}" autocomplete="off">
+      <button class="btn-filter" id="filter-toggle" aria-expanded="false">
+        {{ _('筛选') }}<span class="badge" id="filter-count" hidden>0</span>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+      <button class="btn-plain" id="filter-clear" hidden>{{ _('清空') }}</button>
+      <span class="spacer"></span>
+      <span class="muted sm" id="row-count"></span>
+    </div>
+
+    <div class="filters" id="filters" hidden>
+      {% set groups = [
+        ('mode', '模式', modes_facet),
+        ('type', '兵种', facets.types),
+        ('rank', '等级', facets.ranks),
+        ('country', '国籍', facets.countries)
+      ] %}
+      {% for key, label, items in groups %}
+      <fieldset class="fgroup">
+        <legend>{{ _(label) }}</legend>
+        <div class="fopts">
+          {% for it in items %}
+          <label class="fopt">
+            <input type="checkbox" data-facet="{{ key }}" value="{{ it.value }}">
+            <span>{{ _(it.value) }}</span><em>{{ it.count }}</em>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      {% endfor %}
+    </div>
+
+    <div class="scroll">
+      <table class="data" id="veh-table">
+        <thead><tr>
+          <th data-sort="text">{{ _('载具') }}</th>
+          <th data-sort="num">{{ _('等级') }}</th>
+          <th data-sort="num">BR</th>
+          <th data-sort="num" title="{{ _('胜场 + 败场。一局战斗算一次任务') }}">{{ _('任务') }}</th>
+          <th data-sort="num" class="sorted" title="{{ _('出击次数。一局可多次重生/换车，所以出击数大于任务数') }}">{{ _('出击') }}</th>
+          <th data-sort="num" title="{{ _('胜场 ÷ 任务数') }}">{{ _('胜率') }}</th>
+          <th data-sort="num">{{ _('胜') }}</th><th data-sort="num">{{ _('负') }}</th><th data-sort="num">{{ _('死亡') }}</th>
+          <th data-sort="num">{{ _('击杀') }}</th><th data-sort="num" title="{{ _('击杀 ÷ 死亡') }}">K/D</th>
+          <th data-sort="num" title="{{ _('击杀 ÷ 出击') }}">K/R</th><th data-sort="num">{{ _('银狮') }}</th>
+        </tr></thead>
+        <tbody>
+        {% for v in vehicles %}
+          <tr data-mode="{{ v.mode_label }}" data-type="{{ v.vehicle_type_zh or '' }}"
+              data-country="{{ v.country_zh or '' }}" data-rank="{{ v.rank_label }}"
+              data-unit="{{ v.unit }}|{{ v.title }}|{{ v.display_name_en or '' }}|{{ v.display_name_ru or '' }}">
+            <td class="t">
+              <span class="unit-cell">
+                <i class="mode-pip" style="background: var(--mode-{{ v.mode }})" title="{{ v.mode_short }}"></i>
+                <span>
+                  <span class="unit-title{{ ' untranslated' if v.untranslated }}"
+                        title="{{ vehicle_name(v, full=true) }} · {{ v.unit }}">{{ vehicle_name(v) }}</span>
+                  <br><span class="country">
+                    {%- if v.country_zh %}{{ _(v.country_zh) }}{% endif -%}
+                    {%- if v.vehicle_class_zh %} · {{ _(v.vehicle_class_zh) }}{% endif -%}
+                  </span>
+                </span>
+              </span>
+            </td>
+            <td data-v="{{ v.tech_rank or 0 }}" class="rank-cell">{{ v.rank_label or '—' }}</td>
+            <td data-v="{{ v.br or 0 }}">{{ v.br if v.br else '—' }}</td>
+            <td data-v="{{ v.missions }}">{{ '{:,}'.format(v.missions) }}</td>
+            <td class="bar-cell" data-v="{{ v.spawns }}">
+              <span class="bar" style="width: {{ (100 * v.spawns / max_spawns) if max_spawns else 0 }}%;
+                                       background: var(--mode-{{ v.mode }})"></span>
+              <span>{{ '{:,}'.format(v.spawns) }}</span>
+            </td>
+            <td data-v="{{ v.winrate or 0 }}"
+                class="{{ 'wr-good' if v.winrate and v.winrate >= 60 else ('wr-bad' if v.winrate and v.winrate < 40 else '') }}">
+              {{ v.winrate if v.winrate is not none else '—' }}</td>
+            <td data-v="{{ v.victories }}">{{ '{:,}'.format(v.victories) }}</td>
+            <td data-v="{{ v.defeats }}">{{ '{:,}'.format(v.defeats) }}</td>
+            <td data-v="{{ v.deaths }}">{{ '{:,}'.format(v.deaths) }}</td>
+            <td data-v="{{ v.kills }}">{{ '{:,}'.format(v.kills) }}</td>
+            <td data-v="{{ v.kd or 0 }}">{{ v.kd if v.kd is not none else '—' }}</td>
+            <td data-v="{{ v.kr or 0 }}">{{ v.kr if v.kr is not none else '—' }}</td>
+            <td data-v="{{ v.silver_lions }}">{{ '{:,}'.format(v.silver_lions) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager" id="pager">
+      <button class="btn-plain" data-page="prev">{{ _('上一页') }}</button>
+      <span class="pages" id="pager-pages"></span>
+      <button class="btn-plain" data-page="next">{{ _('下一页') }}</button>
+      <span class="spacer"></span>
+      <label class="perpage">{{ _('每页') }}
+        <select id="per-page">
+          <option>25</option><option selected>50</option>
+          <option>100</option><option value="0">{{ _('全部') }}</option>
+        </select>
+      </label>
+    </div>
+  </div>
+</section>
+{% endblock %}

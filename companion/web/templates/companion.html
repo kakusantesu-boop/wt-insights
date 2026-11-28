@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ s.title }}</title>
+<link rel="stylesheet" href="/static/companion.css?v={{ v }}">
+</head>
+<body>
+
+<header class="topbar">
+  <span class="brand"><span class="dot"></span>{{ s.brand }}</span>
+  <span class="topbar-note">{{ s.local_only }}</span>
+  <nav class="language-picker" aria-label="{{ s.language }}">
+    {% for code, label in languages.items() %}
+    <a href="/?lang={{ code }}" lang="{{ code }}" hreflang="{{ code }}"{% if code == language %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+</header>
+
+<main
+  id="companion-app"
+  class="wrap"
+  data-diagnostics-endpoint="{{ diagnostics_endpoint }}"
+  {% if settings_endpoint %}data-settings-endpoint="{{ settings_endpoint }}"{% endif %}
+  data-remote-base-url="{{ remote_base_url }}"
+  data-i18n="{{ js_strings|tojson|forceescape }}"
+>
+  <section class="panel hero">
+    <div class="hero-copy">
+      <h1>{{ s.hero_title }}</h1>
+      <p>{{ s.hero_description }}</p>
+    </div>
+    <div class="hero-action">
+      <!-- href 由 companion.js 在校验过 viewer_url 之后才写上：静态页面里
+           不该出现任何站外地址，也不该有一个点了没反应的死链接 -->
+      <a id="viewer-link" class="button-primary" rel="noopener noreferrer" target="_blank" hidden>
+        {{ s.open_viewer }} ↗
+      </a>
+      <p id="viewer-hint" class="hero-hint">{{ s.no_session }}</p>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="status-title">
+    <h2 id="status-title">{{ s.diagnostics }}</h2>
+    <div class="status-strip">
+      <div class="status-item" id="status-telemetry" data-state="unknown">
+        <small>{{ s.telemetry }}</small>
+        <strong id="telemetry-state" role="status" aria-live="polite">{{ s.loading }}</strong>
+        <span id="telemetry-detail" class="status-detail"></span>
+      </div>
+      <div class="status-item" id="status-roster" data-state="unknown">
+        <small>{{ s.roster }}</small>
+        <strong id="roster-state" role="status" aria-live="polite">{{ s.loading }}</strong>
+        <span id="roster-detail" class="status-detail"></span>
+      </div>
+      <div class="status-item" id="status-upload" data-state="unknown">
+        <small>{{ s.upload }}</small>
+        <strong id="upload-state" role="status" aria-live="polite">{{ s.loading }}</strong>
+        <span id="upload-detail" class="status-detail"></span>
+      </div>
+    </div>
+    <p id="console-connection" class="console-connection" data-state="connecting">{{ s.connecting }}</p>
+  </section>
+
+  <section class="panel" aria-labelledby="ocr-title">
+    <div class="panel-head">
+      <h2 id="ocr-title">{{ s.current_ocr }}</h2>
+      <em>{{ s.active_values }}</em>
+    </div>
+    <dl class="facts">
+      <div><dt>{{ s.resolution }}</dt><dd id="local-display-resolution">{{ s.awaiting_resolution }}</dd></div>
+      <div><dt>{{ s.scale }}</dt><dd id="local-ui-scale">{{ s.auto }}</dd></div>
+      <div><dt>{{ s.profile }}</dt><dd id="local-ocr-profile">{{ s.awaiting_profile }}</dd></div>
+      <div><dt>{{ s.current_monitor }}</dt><dd id="local-monitor">{{ s.auto }}</dd></div>
+      <div><dt>{{ s.key }}</dt><dd id="local-scoreboard-key">Tab</dd></div>
+      <div><dt>{{ s.selection }}</dt><dd id="local-selection-mode">{{ s.auto }}</dd></div>
+      <div><dt>{{ s.scoreboard_contents }}</dt><dd id="local-shows-userid">{{ s.nickname }}</dd></div>
+    </dl>
+    <p class="hint">
+      {{ s.calibration_start }}
+      <code>python -m companion capture-scoreboard --output cal.png --confirm-private-screen</code>{{ s.calibration_next }}
+      <code>python -m companion ocr-image --image cal.png --calibration &lt;{{ s.calibration_file }}&gt;</code>{{ s.calibration_end }}
+      <code>python -m companion validate-ocr</code>
+      {{ s.calibration_check }}
+    </p>
+  </section>
+
+  {% if settings_endpoint %}
+  <section class="panel" aria-labelledby="settings-title">
+    <div class="panel-head">
+      <h2 id="settings-title">{{ s.next_settings }}</h2>
+      <em>{{ s.restart_required }}</em>
+    </div>
+    <form id="local-settings-form" class="settings-form">
+      <fieldset>
+        <legend class="sr-only">{{ s.local_settings }}</legend>
+        <label>
+          <span>{{ s.resolution }}</span>
+          <select id="local-resolution-mode" name="resolution_mode">
+            <option value="auto">{{ s.auto_detection }}</option>
+            <option value="manual">{{ s.manual_dimensions }}</option>
+          </select>
+        </label>
+        <div id="local-resolution-manual" class="resolution-fields">
+          <label>
+            <span>{{ s.width }}</span>
+            <input id="local-resolution-width" name="resolution_width" type="number" min="640" max="16384" step="1" inputmode="numeric">
+          </label>
+          <span class="times" aria-hidden="true">×</span>
+          <label>
+            <span>{{ s.height }}</span>
+            <input id="local-resolution-height" name="resolution_height" type="number" min="480" max="8640" step="1" inputmode="numeric">
+          </label>
+        </div>
+        <label>
+          <span>{{ s.scale }}</span>
+          <select id="local-setting-ui-scale" name="ui_scale">
+            <option value="auto">{{ s.auto }}</option>
+            <option value="75">75%</option>
+            <option value="100">100%</option>
+          </select>
+        </label>
+        <label>
+          <span>{{ s.monitor }}</span>
+          <input id="local-setting-monitor" name="monitor" type="text" maxlength="4" inputmode="numeric" placeholder="{{ s.monitor_placeholder }}" autocomplete="off">
+        </label>
+        <label class="check">
+          <input id="local-setting-shows-userid" name="scoreboard_shows_userid" type="checkbox">
+          <span>{{ s.numeric_ids }}</span>
+          <small>{{ s.numeric_ids_help }}</small>
+        </label>
+        <label>
+          <span>{{ s.key }}</span>
+          <input id="local-setting-scoreboard-key" name="scoreboard_key" type="text" maxlength="16" autocomplete="off" aria-describedby="local-key-help">
+          <small id="local-key-help">{{ s.key_help }}</small>
+        </label>
+      </fieldset>
+      <div class="settings-actions">
+        <button id="local-settings-save" type="submit">{{ s.save }}</button>
+        <output id="local-settings-result" role="status" aria-live="polite">{{ s.unchanged }}</output>
+      </div>
+      <p class="hint">
+        {{ s.settings_help }} <code>companion.yaml</code>{{ s.reset_run }}
+        <code>python -m companion reset-local-settings</code>{{ s.period }}
+      </p>
+    </form>
+  </section>
+  {% endif %}
+
+  <p class="footnote">{{ s.footnote }}</p>
+</main>
+
+<script src="/static/companion.js?v={{ v }}"></script>
+</body>
+</html>

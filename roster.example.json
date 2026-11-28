@@ -1,0 +1,23 @@
+{
+  "battle": {
+    "domain": "ground",
+    "mode": "historical",
+    "map_name": null
+  },
+  "teams": {
+    "friendly": [
+      {
+        "row": 0,
+        "raw_name": "YourPlayerName",
+        "confidence": 1.0
+      }
+    ],
+    "enemy": [
+      {
+        "row": 0,
+        "raw_name": "EnemyPlayerName",
+        "confidence": 1.0
+      }
+    ]
+  }
+}

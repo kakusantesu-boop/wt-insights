@@ -1,0 +1,53 @@
+# War Thunder scoreboard, 2560x1600, in-game UI/font scale 75%.
+# Calibrated from the user-supplied scoreboard attachment. The attachment
+# omitted one edge pixel in each dimension, so measurements were normalized
+# against the actual 2560x1600 game frame.
+version: 1
+calibrated: true
+profile_name: scoreboard-2560x1600-ui75-v1
+expected_width: 2560
+expected_height: 1600
+ui_scale_percent: 75
+scaling:
+  mode: uniform_height
+  anchor: top_center
+  min_factor: 0.4
+  max_factor: 2.0
+left_side: friendly
+right_side: enemy
+
+left_slots:
+  - {left: 0.339843750, top: 0.309375, right: 0.485546875, bottom: 0.333125}
+  - {left: 0.339843750, top: 0.331875, right: 0.485546875, bottom: 0.355625}
+  - {left: 0.339843750, top: 0.354375, right: 0.485546875, bottom: 0.378125}
+  - {left: 0.339843750, top: 0.376875, right: 0.485546875, bottom: 0.400625}
+  - {left: 0.339843750, top: 0.399375, right: 0.485546875, bottom: 0.423125}
+  - {left: 0.339843750, top: 0.421875, right: 0.485546875, bottom: 0.445625}
+  - {left: 0.339843750, top: 0.444375, right: 0.485546875, bottom: 0.468125}
+  - {left: 0.339843750, top: 0.466875, right: 0.485546875, bottom: 0.490625}
+  - {left: 0.339843750, top: 0.489375, right: 0.485546875, bottom: 0.513125}
+  - {left: 0.339843750, top: 0.511875, right: 0.485546875, bottom: 0.535625}
+  - {left: 0.339843750, top: 0.534375, right: 0.485546875, bottom: 0.558125}
+  - {left: 0.339843750, top: 0.556875, right: 0.485546875, bottom: 0.580625}
+  - {left: 0.339843750, top: 0.579375, right: 0.485546875, bottom: 0.603125}
+  - {left: 0.339843750, top: 0.601875, right: 0.485546875, bottom: 0.625625}
+  - {left: 0.339843750, top: 0.624375, right: 0.485546875, bottom: 0.648125}
+  - {left: 0.339843750, top: 0.646875, right: 0.485546875, bottom: 0.670625}
+
+right_slots:
+  - {left: 0.515625000, top: 0.309375, right: 0.667968750, bottom: 0.333125}
+  - {left: 0.515625000, top: 0.331875, right: 0.667968750, bottom: 0.355625}
+  - {left: 0.515625000, top: 0.354375, right: 0.667968750, bottom: 0.378125}
+  - {left: 0.515625000, top: 0.376875, right: 0.667968750, bottom: 0.400625}
+  - {left: 0.515625000, top: 0.399375, right: 0.667968750, bottom: 0.423125}
+  - {left: 0.515625000, top: 0.421875, right: 0.667968750, bottom: 0.445625}
+  - {left: 0.515625000, top: 0.444375, right: 0.667968750, bottom: 0.468125}
+  - {left: 0.515625000, top: 0.466875, right: 0.667968750, bottom: 0.490625}
+  - {left: 0.515625000, top: 0.489375, right: 0.667968750, bottom: 0.513125}
+  - {left: 0.515625000, top: 0.511875, right: 0.667968750, bottom: 0.535625}
+  - {left: 0.515625000, top: 0.534375, right: 0.667968750, bottom: 0.558125}
+  - {left: 0.515625000, top: 0.556875, right: 0.667968750, bottom: 0.580625}
+  - {left: 0.515625000, top: 0.579375, right: 0.667968750, bottom: 0.603125}
+  - {left: 0.515625000, top: 0.601875, right: 0.667968750, bottom: 0.625625}
+  - {left: 0.515625000, top: 0.624375, right: 0.667968750, bottom: 0.648125}
+  - {left: 0.515625000, top: 0.646875, right: 0.667968750, bottom: 0.670625}

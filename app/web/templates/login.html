@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}{{ _('注册' if mode == 'register' else '登录') }} · {{ _('水表鸡') }}{% endblock %}
+{% block topsearch %}{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+  <div class="auth-card">
+    <h1>{{ _('创建账号') if mode == 'register' else _('登录') }}</h1>
+    <p class="auth-sub">
+      {% if mode == 'register' %}
+        {{ _('本站采用邀请制。没有邀请码请向管理员索取。') }}
+      {% else %}
+        {{ _('登录后可查询未收录的玩家。每次抓取会消耗账号的每日配额。') }}
+      {% endif %}
+    </p>
+
+    {% if error %}<div class="auth-error">{{ auth_error(error) }}</div>{% endif %}
+
+    <form method="post" action="/{{ 'register' if mode == 'register' else 'login' }}">
+      {% if mode != 'register' %}<input type="hidden" name="next" value="{{ next or '/' }}">{% endif %}
+
+      <label>{{ _('用户名') }}
+        <input name="username" value="{{ username or '' }}" required autofocus
+               autocomplete="username"
+               {% if mode == 'register' %}pattern="[A-Za-z0-9_\-]{3,32}"
+               title="{{ _('3–32 位字母、数字、下划线或连字符') }}"{% endif %}>
+      </label>
+
+      <label>{{ _('密码') }}
+        <input name="password" type="password" required
+               autocomplete="{{ 'new-password' if mode == 'register' else 'current-password' }}"
+               {% if mode == 'register' %}minlength="8"{% endif %}>
+      </label>
+
+      {% if mode == 'register' %}
+      <label>{{ _('邀请码') }}
+        <input name="invite" value="{{ invite or '' }}" required autocomplete="off">
+      </label>
+      {% endif %}
+
+      <button type="submit" class="auth-submit">
+        {{ _('注册并登录') if mode == 'register' else _('登录') }}
+      </button>
+    </form>
+
+    <p class="auth-alt">
+      {% if mode == 'register' %}
+        {{ _('已有账号？') }}<a href="/login">{{ _('去登录') }}</a>
+      {% else %}
+        {{ _('有邀请码？') }}<a href="/register">{{ _('注册') }}</a>
+      {% endif %}
+    </p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,62 @@
+server:
+  # Remote installation: use https://wt.example.com or your own HTTPS URL.
+  base_url: http://127.0.0.1:8010
+  token_env: WT_COMPANION_TOKEN
+  # VPS 查询单次请求超时；与下方 localhost:8111 的快速轮询超时独立。
+  request_timeout_seconds: 10
+
+wt8111:
+  base_url: http://127.0.0.1:8111
+
+roster:
+  # 默认安全模式：只读取手工准备的 JSON，不访问屏幕。
+  provider: file
+  file: roster.json
+
+  # 完成自己分辨率下的校准后，才改成 provider: ocr。
+  # OCR 只在 8111 连续确认已经进入战局后读取指定显示器。
+  ocr:
+    # 自动按物理显示器分辨率和计分板行距选择已有校准；无法唯一判断时不上传。
+    calibration_dir: calibrations
+    ui_profile: auto
+    ui_scale: auto
+    resolution: auto
+    monitor: auto
+    auto_required_consecutive: 2
+    auto_min_rows_per_side: 8
+    auto_min_score_margin: 4.0
+    # 手动覆盖示例（使用时替换上面的自动项）：
+    # calibration_file: calibrations/scoreboard-2560x1600-ui75.yaml
+    # ui_profile: scoreboard-2560x1600-ui75-v1
+    # ui_scale: 75
+    # resolution: 1920x1080
+    # monitor: 1
+    # 可改成 F1-F24、A-Z、0-9、Space、Mouse4 等。
+    scoreboard_key: tab
+    # 游戏里把计分板玩家名显示成数字 ID 后打开它。
+    # 数字比昵称好认得多，而且服务端拿到 userid 就不必再去 Gaijin 按昵称
+    # 前缀搜人 ——「未找到玩家 ID」「昵称对应多个玩家」这两种失败都来自那一步。
+    # 认不准的行会退回昵称，不会瞎猜一个 id。
+    scoreboard_shows_userid: false
+    required_consecutive: 2
+    similarity_threshold: 0.88
+    min_confidence: 0.50
+    battle:
+      # 8111 无法可靠给出模式；首版需按常玩的模式显式设置。
+      domain: ground
+      mode: historical
+
+poll:
+  idle_interval_seconds: 2
+  active_interval_seconds: 1
+  request_timeout_seconds: 0.75
+  start_confirmations: 3
+  inactive_end_grace_seconds: 10
+  offline_end_grace_seconds: 20
+  heartbeat_interval_seconds: 10
+
+local:
+  # 启动时自动打开本机控制台（设置与采集诊断）。对局面板不会自动弹窗，
+  # 从控制台上的按钮进 —— 否则每开一局都会多一个标签页。
+  open_viewer: true
+  # 默认使用 %LOCALAPPDATA%\WTInsightsCompanion，通常无需设置。

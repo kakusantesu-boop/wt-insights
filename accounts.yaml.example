@@ -1,0 +1,12 @@
+# 复制为 accounts.yaml 后填入真实小号。accounts.yaml 已被 gitignore。
+# 要求：账号未开启两步验证（2FA），否则 login.php 拿不到 jwt。
+accounts:
+  - label: acc1
+    email: your-burner-1@example.com
+    password: "********"
+    enabled: true
+
+  # - label: acc2
+  #   email: your-burner-2@example.com
+  #   password: "********"
+  #   enabled: true

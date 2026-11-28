@@ -1,0 +1,4 @@
+# Windows companion only. Do not install these heavy packages on the VPS.
+mss>=10.2,<11
+rapidocr>=3.9,<4
+onnxruntime>=1.28,<2
