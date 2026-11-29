@@ -39,6 +39,27 @@ SCHEMA_VERSION = 3
 _schema_lock = threading.Lock()
 
 
+#: SQLite INTEGER 的上界。更大的 Python int 绑定成 SQL 参数时直接 OverflowError。
+MAX_DB_INT = 2**63 - 1
+
+
+def parse_userid(text: str | None) -> int | None:
+    """把用户输入解析成 userid；不是纯 ASCII 数字或超出范围时返回 None。
+
+    ``str.isdigit()`` 会放行 '²' 这类上标数字，``int()`` 却解析不了（以前直接 500）；
+    超过 MAX_DB_INT 的数字则在查询 SQLite 时溢出。先截掉前导零再看长度，
+    超长输入也不会撞上 Python 的整数转换位数上限。
+    """
+    text = (text or "").strip()
+    if not text.isascii() or not text.isdecimal():
+        return None
+    digits = text.lstrip("0")
+    if not digits or len(digits) > len(str(MAX_DB_INT)):
+        return None
+    value = int(digits)
+    return value if value <= MAX_DB_INT else None
+
+
 def now_text() -> str:
     return datetime.now(timezone.utc).strftime(TIME_FMT)
 

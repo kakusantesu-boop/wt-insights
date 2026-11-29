@@ -6,6 +6,8 @@ import math
 import sqlite3
 from typing import Any
 
+from ..db import parse_userid
+
 MODES = ("arcade", "historical", "simulation")
 MODE_LABEL = {"arcade": "街机", "historical": "历史", "simulation": "全真"}
 MODE_SHORT = {"arcade": "AB", "historical": "RB", "simulation": "SB"}
@@ -341,9 +343,10 @@ def search_players(conn: sqlite3.Connection, term: str, limit: int = 20) -> list
     term = term.strip()
     if not term:
         return []
-    if term.isdigit():
+    userid = parse_userid(term)
+    if userid is not None:
         rows = conn.execute(
-            "SELECT id, nickname, datetime FROM user WHERE id = ?", (int(term),)
+            "SELECT id, nickname, datetime FROM user WHERE id = ?", (userid,)
         ).fetchall()
         if rows:
             return [dict(r) for r in rows]

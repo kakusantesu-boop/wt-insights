@@ -12,12 +12,13 @@ from __future__ import annotations
 import logging
 import math
 import os
+from typing import Annotated
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Path, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import auth
-from ..db import connect, ensure_schema
+from ..db import MAX_DB_INT, connect, ensure_schema
 from ..ratelimit import SlidingWindowLimiter
 from .i18n import templates
 
@@ -234,7 +235,8 @@ def new_device_token(request: Request, label: str = Form("")):
 
 
 @router.post("/account/device/{token_id}/revoke")
-def revoke_device(request: Request, token_id: int):
+def revoke_device(request: Request,
+                  token_id: Annotated[int, Path(ge=1, le=MAX_DB_INT)]):
     conn = _db()
     try:
         user = current_user(request, conn)

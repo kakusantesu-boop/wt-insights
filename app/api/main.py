@@ -21,6 +21,7 @@ from ..web import queries
 from ..web.accounts_routes import current_user, router as accounts_router
 from ..web.i18n import LOCALE_COOKIE, explicit_locale, get_locale
 from ..web.site import (
+    UserIdPath,
     get_client,
     may_fetch,
     note_fetch,
@@ -144,7 +145,7 @@ def pool_status(request: Request) -> list[dict]:
 
 
 @app.get("/api/players/{userid}")
-def player_json(request: Request, userid: int, refresh: bool = False) -> dict:
+def player_json(request: Request, userid: UserIdPath, refresh: bool = False) -> dict:
     conn = connect()
     try:
         if refresh:
@@ -169,7 +170,7 @@ def player_json(request: Request, userid: int, refresh: bool = False) -> dict:
 
 
 @app.get("/api/players/{userid}/history")
-def player_history(userid: int) -> dict:
+def player_history(userid: UserIdPath) -> dict:
     conn = connect()
     try:
         return queries.history(conn, userid)
