@@ -320,6 +320,44 @@ def consume_quota(conn: sqlite3.Connection, user: User, cost: int = 1) -> dict:
             "left": max(0, user.daily_quota - new_used), "day": day}
 
 
+#: 实时/批量查询条目因配额用尽而未抓取时写进 last_error 的说明（这两套 API 的消息是英文）
+FETCH_QUOTA_EXHAUSTED = "daily fetch quota exhausted"
+
+
+def user_by_id(conn: sqlite3.Connection, user_id: int) -> User | None:
+    """按 id 取启用中的站点用户；不存在或已停用返回 None。"""
+    row = conn.execute(
+        """SELECT id, username, role, daily_quota FROM account_user
+           WHERE id = ? AND disabled = 0""",
+        (user_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return User(id=row["id"], username=row["username"], role=row["role"],
+                daily_quota=row["daily_quota"])
+
+
+def has_fetch_quota(conn: sqlite3.Connection, user_id: int) -> bool:
+    """这个用户现在还能否触发上游请求。和网页搜索一样只看「还有没有」，不扣次。"""
+    user = user_by_id(conn, user_id)
+    if user is None:
+        return False
+    return user.is_admin or quota_state(conn, user)["left"] > 0
+
+
+def charge_fetch(conn: sqlite3.Connection, user_id: int) -> None:
+    """设备令牌触发的一次上游抓取，扣其所属用户 1 次配额。
+
+    网页路径一直在计配额，但实时对局和批量查询这两条设备令牌 API 不计 ——
+    配额为 0 的用户照样能经它们无限触发抓取，号池被烧、被封的风险正是这套
+    用户体系要防的。用尽、或用户已停用时抛 QuotaExceeded；管理员不计数。
+    """
+    user = user_by_id(conn, user_id)
+    if user is None:
+        raise QuotaExceeded("账号不存在或已停用")
+    consume_quota(conn, user)
+
+
 # ---------------------------------------------------------------- 设备令牌
 
 def issue_device_token(conn: sqlite3.Connection, user: User,

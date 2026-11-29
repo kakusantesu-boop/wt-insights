@@ -34,7 +34,7 @@ TIME_FMT = "%Y-%m-%d %H:%M:%S"
 #: 库结构版本，写在 SQLite 文件头的 ``PRAGMA user_version`` 里。
 #: **改 sql/schema.sqlite.sql 或新增 _migrate_* 时必须 +1**，否则已初始化的库
 #: 在请求路径上不会补跑新迁移（进程启动时的 init_schema 仍会照常执行）。
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _schema_lock = threading.Lock()
 
@@ -70,6 +70,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     _migrate_lookup_result_packet(conn)
     _migrate_live_session_owner(conn)
     _migrate_user_fetch_backoff(conn)
+    _migrate_lookup_job_owner(conn)
     conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
 
 
@@ -159,6 +160,17 @@ def _migrate_user_fetch_backoff(conn: sqlite3.Connection) -> None:
     if "fetch_fail_count" not in columns:
         conn.execute(
             "ALTER TABLE user ADD COLUMN fetch_fail_count INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def _migrate_lookup_job_owner(conn: sqlite3.Connection) -> None:
+    """给已有库的批量查询任务补上所属用户。老任务保持 NULL（不计量），TTL 到期自然清掉。"""
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(lookup_job)")}
+    if "owner_user_id" not in columns:
+        conn.execute(
+            "ALTER TABLE lookup_job "
+            "ADD COLUMN owner_user_id INTEGER REFERENCES account_user(id)"
         )
 
 

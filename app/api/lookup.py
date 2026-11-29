@@ -92,6 +92,7 @@ def create_lookup_job(
                 scope=payload.scope,
                 entries=[entry.model_dump() for entry in payload.entries],
                 ttl_seconds=_ttl_seconds(),
+                owner_user_id=principal.user_id,
             )
         except service.LookupIdempotencyConflict as exc:
             if reserved:

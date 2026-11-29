@@ -46,7 +46,7 @@ _RESULT_PREPARE_ATTEMPTS = 3
 _JOB_LIGHT_COLUMNS = (
     "id, client_key_fingerprint, client_request_id, request_hash, scope, state, "
     "created_at, updated_at, expires_at, completed_at, result_hash, "
-    "result_generated_at"
+    "result_generated_at, owner_user_id"
 )
 _CATALOG_COLUMNS = (
     "display_name",
@@ -145,7 +145,9 @@ def create_job(
     scope: str,
     entries: list[dict[str, str]],
     ttl_seconds: int,
+    owner_user_id: int | None = None,
 ) -> tuple[str, bool]:
+    """owner_user_id：设备令牌所属的站点用户，worker 按其每日配额计量上游抓取。"""
     if scope not in SCOPE_CONTEXT:
         raise ValueError(f"unsupported lookup scope: {scope}")
     request_hash, normalized = _canonical_request(
@@ -173,8 +175,8 @@ def create_job(
             conn.execute(
                 """INSERT INTO lookup_job
                    (id, client_key_fingerprint, client_request_id, request_hash,
-                    scope, state, created_at, updated_at, expires_at)
-                   VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)""",
+                    scope, state, created_at, updated_at, expires_at, owner_user_id)
+                   VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
                 (
                     job_id,
                     fingerprint,
@@ -184,6 +186,7 @@ def create_job(
                     now,
                     now,
                     _expiry_text(ttl_seconds),
+                    owner_user_id,
                 ),
             )
             conn.executemany(
