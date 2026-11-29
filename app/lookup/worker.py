@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from nickname_text import nickname_key
 
 from .. import db as db_module
+from ..accounts.pool import NoAccountAvailable
 from ..db import DEFAULT_TTL_HOURS, connect, mark_failure, parse_time
 from ..gaijin.client import (
     AmbiguousUserError,
@@ -369,7 +370,8 @@ class LookupWorker:
                 userid,
                 type(exc).__name__,
             )
-            mark_failure(conn, userid, type(exc).__name__)
+            mark_failure(conn, userid, type(exc).__name__,
+                         count=not isinstance(exc, NoAccountAvailable))
             if old_stat is not None:
                 fallback_state = (
                     "ready"

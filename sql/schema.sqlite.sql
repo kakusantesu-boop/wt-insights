@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS user (
   background_id       INTEGER REFERENCES background(id),
   datetime            TEXT,               -- 本行最后刷新时间；6 小时 TTL 看它
   fetch_failed_at     TEXT,               -- 最近一次抓取失败时间，用于退避
-  fetch_error         TEXT
+  fetch_error         TEXT,
+  fetch_fail_count    INTEGER NOT NULL DEFAULT 0  -- 连续失败次数，退避时长按它翻倍
 );
 CREATE INDEX IF NOT EXISTS idx_user_nickname ON user(nickname);
 CREATE INDEX IF NOT EXISTS idx_user_datetime ON user(datetime);

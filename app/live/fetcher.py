@@ -11,6 +11,7 @@ from itertools import count
 from nickname_text import nickname_key
 
 from .. import db as db_module
+from ..accounts.pool import NoAccountAvailable
 from ..db import DEFAULT_TTL_HOURS, connect, mark_failure, now_text
 from ..gaijin.client import (
     AmbiguousUserError,
@@ -302,7 +303,8 @@ class LiveFetchWorker:
                 logger.info("实时玩家 userid=%s 战绩已就绪", userid)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("实时玩家 userid=%s 抓取失败：%s", userid, exc)
-                mark_failure(conn, userid, str(exc))
+                mark_failure(conn, userid, str(exc),
+                             count=not isinstance(exc, NoAccountAvailable))
                 self._mark_fetch_failed(conn, userid, str(exc))
         finally:
             conn.close()

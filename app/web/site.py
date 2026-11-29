@@ -16,6 +16,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from ..accounts.pool import NoAccountAvailable
 from ..db import DEFAULT_TTL_HOURS, connect, ensure_schema, freshness, mark_failure
 from ..ingest.extract import extract
 from ..ingest.store import Store
@@ -157,7 +158,9 @@ def refresh_if_stale(conn, userid: int, *, may_fetch: bool = False) -> dict:
         logger.info("userid=%s 已刷新（%s）", userid, state["reason"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("userid=%s 刷新失败：%s", userid, exc)
-        mark_failure(conn, userid, str(exc))
+        # 号池/配置问题不算玩家的连续失败，只进基础退避
+        mark_failure(conn, userid, str(exc),
+                     count=attempted and not isinstance(exc, NoAccountAvailable))
     return {**freshness(conn, userid), "fetched": attempted}
 
 
