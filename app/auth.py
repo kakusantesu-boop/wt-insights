@@ -29,6 +29,8 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -45,9 +47,20 @@ MIN_PASSWORD_LEN = 8
 #: 而不是限制正常使用。真出问题时把单个用户的 daily_quota 调低即可。
 DEFAULT_DAILY_QUOTA = int(os.environ.get("WT_DAILY_QUOTA", "99999"))
 
+#: 同时进行的 argon2 运算上限。argon2-cffi 默认参数每次要 64 MiB 内存：实测 8 个
+#: 并发校验峰值多吃约 450 MiB，而 systemd 单元给的是 MemoryMax=400M —— 几个并发的
+#: 匿名登录请求就能让服务被 OOM 杀掉。超出名额的请求排队，等太久就请用户稍后再试。
+HASH_CONCURRENCY = 2
+HASH_WAIT_SECONDS = 5.0
+_hash_slots = threading.BoundedSemaphore(HASH_CONCURRENCY)
+
 
 class AuthError(Exception):
     """凭据或输入不合法。消息可直接展示给用户。"""
+
+
+class AuthBusy(AuthError):
+    """密码哈希名额已满，等待超时。调用方应返回 503 而不是「密码错误」。"""
 
 
 class QuotaExceeded(Exception):
@@ -76,18 +89,34 @@ def _hasher():
     return PasswordHasher()
 
 
-def hash_password(password: str) -> str:
+@contextmanager
+def _hash_slot():
+    if not _hash_slots.acquire(timeout=HASH_WAIT_SECONDS):
+        raise AuthBusy("服务器繁忙，请稍后再试")
+    try:
+        yield
+    finally:
+        _hash_slots.release()
+
+
+def _check_password_strength(password: str) -> None:
     if len(password) < MIN_PASSWORD_LEN:
         raise AuthError(f"密码至少 {MIN_PASSWORD_LEN} 位")
-    return _hasher().hash(password)
+
+
+def hash_password(password: str) -> str:
+    _check_password_strength(password)
+    with _hash_slot():
+        return _hasher().hash(password)
 
 
 def verify_password(stored: str, supplied: str) -> bool:
     from argon2.exceptions import VerifyMismatchError, VerificationError
-    try:
-        return _hasher().verify(stored, supplied)
-    except (VerifyMismatchError, VerificationError):
-        return False
+    with _hash_slot():
+        try:
+            return _hasher().verify(stored, supplied)
+        except (VerifyMismatchError, VerificationError):
+            return False
 
 
 def _sha256(value: str) -> str:
@@ -114,9 +143,9 @@ def create_invite(conn: sqlite3.Connection, created_by: int | None = None,
     return code
 
 
-def _claim_invite(conn: sqlite3.Connection, code: str, user_id: int) -> None:
+def _check_invite(conn: sqlite3.Connection, code: str) -> None:
     row = conn.execute(
-        "SELECT code, used_by, expires_at FROM invite_code WHERE code = ?", (code,)
+        "SELECT used_by, expires_at FROM invite_code WHERE code = ?", (code,)
     ).fetchone()
     if row is None:
         raise AuthError("邀请码不存在")
@@ -124,6 +153,10 @@ def _claim_invite(conn: sqlite3.Connection, code: str, user_id: int) -> None:
         raise AuthError("邀请码已被使用")
     if row["expires_at"] and row["expires_at"] < _text(_now()):
         raise AuthError("邀请码已过期")
+
+
+def _claim_invite(conn: sqlite3.Connection, code: str, user_id: int) -> None:
+    _check_invite(conn, code)
     cur = conn.execute(
         """UPDATE invite_code SET used_by = ?, used_at = ?
            WHERE code = ? AND used_by IS NULL""",
@@ -138,10 +171,20 @@ def _claim_invite(conn: sqlite3.Connection, code: str, user_id: int) -> None:
 def register(conn: sqlite3.Connection, username: str, password: str,
              invite: str) -> User:
     username = username.strip()
+    invite = invite.strip()
     if not USERNAME_RE.match(username):
         raise AuthError("用户名只能是 3–32 位字母、数字、下划线或连字符")
+    _check_password_strength(password)   # 先校验密码强度再占用邀请码
 
-    digest = hash_password(password)     # 先校验密码强度再占用邀请码
+    # 哈希之前先做只读预检：argon2 每次要 64 MiB 内存，不能让拿着假邀请码、
+    # 或用户名已被占用的匿名请求白白触发它。正式检查仍在下面的事务里，防并发。
+    if conn.execute(
+        "SELECT 1 FROM account_user WHERE username = ?", (username,)
+    ).fetchone():
+        raise AuthError("用户名已被占用")
+    _check_invite(conn, invite)
+
+    digest = hash_password(password)
 
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -157,7 +200,7 @@ def register(conn: sqlite3.Connection, username: str, password: str,
             (username, digest, DEFAULT_DAILY_QUOTA),
         )
         user_id = cur.lastrowid
-        _claim_invite(conn, invite.strip(), user_id)
+        _claim_invite(conn, invite, user_id)
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
