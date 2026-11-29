@@ -13,7 +13,7 @@ import os
 import threading
 import time
 
-from .db import DEFAULT_TTL_HOURS, connect, freshness, init_schema, mark_failure
+from .db import DEFAULT_TTL_HOURS, connect, ensure_schema, freshness, mark_failure
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ def refresh_round(limit: int = MAX_PER_ROUND) -> dict:
 
     conn = connect()
     try:
-        init_schema(conn)
+        ensure_schema(conn)
         userids = _stale_userids(conn, limit)
         if not userids:
             return {"scanned": 0, "refreshed": 0, "failed": 0}

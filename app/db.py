@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,6 +27,13 @@ DEFAULT_TTL_HOURS = float(os.environ.get("WT_TTL_HOURS", "6"))
 FAILURE_BACKOFF_MINUTES = 30
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+#: 库结构版本，写在 SQLite 文件头的 ``PRAGMA user_version`` 里。
+#: **改 sql/schema.sqlite.sql 或新增 _migrate_* 时必须 +1**，否则已初始化的库
+#: 在请求路径上不会补跑新迁移（进程启动时的 init_schema 仍会照常执行）。
+SCHEMA_VERSION = 1
+
+_schema_lock = threading.Lock()
 
 
 def now_text() -> str:
@@ -53,10 +61,30 @@ def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
+    """建表 + 跑全部迁移。会写库，只该在启动、命令行工具或 ensure_schema 里调用。"""
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     _migrate_live_player(conn)
     _migrate_lookup_result_packet(conn)
     _migrate_live_session_owner(conn)
+    conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """请求路径用：库已是当前版本就什么都不做。
+
+    以前每个页面请求都跑一遍 init_schema —— 整个建表脚本加一条真实写入的
+    upsert，等于每个 GET 都要拿写锁，WAL 的「读不被写阻塞」完全失效。
+    读 ``PRAGMA user_version`` 不需要写锁；只有全新或旧版本的库才会真正去建表/迁移。
+    """
+    if _schema_version(conn) >= SCHEMA_VERSION:
+        return
+    with _schema_lock:
+        if _schema_version(conn) < SCHEMA_VERSION:
+            init_schema(conn)
+
+
+def _schema_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
 
 def _migrate_live_player(conn: sqlite3.Connection) -> None:

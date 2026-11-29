@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..db import DEFAULT_TTL_HOURS, connect, freshness, init_schema, mark_failure
+from ..db import DEFAULT_TTL_HOURS, connect, ensure_schema, freshness, mark_failure
 from ..ingest.extract import extract
 from ..ingest.store import Store
 from . import analysis, charts, queries
@@ -124,8 +124,9 @@ def note_fetch(request: Request, conn) -> None:
 
 
 def db():
+    """请求用的连接。建表/迁移在启动时做；这里只读一下结构版本，不拿写锁。"""
     conn = connect()
-    init_schema(conn)
+    ensure_schema(conn)
     return conn
 
 

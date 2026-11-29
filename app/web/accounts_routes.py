@@ -16,7 +16,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import auth
-from ..db import connect, init_schema
+from ..db import connect, ensure_schema
 from .i18n import templates
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ SECURE_COOKIES = os.environ.get("WT_INSECURE_COOKIES", "") != "1"
 
 def _db():
     conn = connect()
-    init_schema(conn)
+    ensure_schema(conn)
     return conn
 
 
