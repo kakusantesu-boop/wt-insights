@@ -89,6 +89,8 @@
   "用户名已被占用": "This username is taken.",
   "用户名或密码错误": "Incorrect username or password.",
   "账号已被停用": "This account is disabled.",
+  "尝试次数过多，请稍后再试": "Too many attempts. Please wait a few minutes and try again.",
+  "服务器繁忙，请稍后再试": "The server is busy. Please try again in a moment.",
   "玩家对比": "Compare players",
   "玩家 A 的 userid": "Player A's user ID",
   "玩家 B 的 userid": "Player B's user ID",

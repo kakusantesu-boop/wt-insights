@@ -149,8 +149,8 @@ class Store:
             self.conn.execute(
                 """INSERT INTO user (id, nickname, clan_id, clan_member_role_id,
                                      last_day, register_day, icon_id, datetime,
-                                     fetch_failed_at, fetch_error)
-                   VALUES (?,?,?,?,?,?,?,?,NULL,NULL)
+                                     fetch_failed_at, fetch_error, fetch_fail_count)
+                   VALUES (?,?,?,?,?,?,?,?,NULL,NULL,0)
                    ON CONFLICT(id) DO UPDATE SET
                        nickname = excluded.nickname,
                        clan_id = excluded.clan_id,
@@ -160,7 +160,8 @@ class Store:
                        icon_id = excluded.icon_id,
                        datetime = excluded.datetime,
                        fetch_failed_at = NULL,
-                       fetch_error = NULL""",
+                       fetch_error = NULL,
+                       fetch_fail_count = 0""",
                 (user.userid, user.nickname, clan_id, user.clan_member_role,
                  _fmt(user.last_day), _fmt(user.register_day), user.icon, when_text),
             )

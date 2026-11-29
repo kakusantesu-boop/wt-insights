@@ -12,11 +12,22 @@ import re
 import secrets
 import threading
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..db import DEFAULT_TTL_HOURS, connect, freshness, init_schema, mark_failure
+from ..accounts.pool import NoAccountAvailable
+from ..db import (
+    DEFAULT_TTL_HOURS,
+    MAX_DB_INT,
+    connect,
+    ensure_schema,
+    freshness,
+    mark_failure,
+    parse_userid,
+)
 from ..ingest.extract import extract
 from ..ingest.store import Store
 from . import analysis, charts, queries
@@ -25,6 +36,9 @@ from .i18n import get_locale, templates, translate
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+#: 路径里的 userid：超出 SQLite 整数范围时返回 422，而不是查询时 OverflowError 变成 500
+UserIdPath = Annotated[int, PathParam(ge=1, le=MAX_DB_INT)]
 
 
 def _asset_version() -> str:
@@ -124,8 +138,9 @@ def note_fetch(request: Request, conn) -> None:
 
 
 def db():
+    """请求用的连接。建表/迁移在启动时做；这里只读一下结构版本，不拿写锁。"""
     conn = connect()
-    init_schema(conn)
+    ensure_schema(conn)
     return conn
 
 
@@ -156,7 +171,9 @@ def refresh_if_stale(conn, userid: int, *, may_fetch: bool = False) -> dict:
         logger.info("userid=%s 已刷新（%s）", userid, state["reason"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("userid=%s 刷新失败：%s", userid, exc)
-        mark_failure(conn, userid, str(exc))
+        # 号池/配置问题不算玩家的连续失败，只进基础退避
+        mark_failure(conn, userid, str(exc),
+                     count=attempted and not isinstance(exc, NoAccountAvailable))
     return {**freshness(conn, userid), "fetched": attempted}
 
 
@@ -180,8 +197,9 @@ def search(request: Request, q: str = ""):
     try:
         term = q.strip()
         # 纯数字直接当 userid 跳转，走「没有就抓」的路径
-        if term.isdigit():
-            return RedirectResponse(f"/p/{term}", status_code=303)
+        userid = parse_userid(term)
+        if userid is not None:
+            return RedirectResponse(f"/p/{userid}", status_code=303)
 
         # 库内已有的先出（瞬时），再问 Gaijin 要前缀候选。
         # 两边分开展示：库内的点进去直接看数据，Gaijin 的点进去才触发抓取。
@@ -210,7 +228,7 @@ def search(request: Request, q: str = ""):
 
 
 @router.get("/p/{userid}", response_class=HTMLResponse)
-def player(request: Request, userid: int, mode: str = "historical"):
+def player(request: Request, userid: UserIdPath, mode: str = "historical"):
     conn = db()
     try:
         allowed = may_fetch(request, conn)
@@ -349,7 +367,8 @@ def _live_not_found(request, conn, user):
 
 @router.get("/leaderboard", response_class=HTMLResponse)
 def leaderboard(request: Request, mode: str = "historical",
-                unit: str = "", min_spawns: int = 20):
+                unit: str = "",
+                min_spawns: Annotated[int, Query(ge=0, le=1_000_000_000)] = 20):
     conn = db()
     try:
         count = conn.execute(
@@ -378,13 +397,14 @@ def compare(request: Request,
         ctx = {"page": "compare", "v": ASSET_VERSION, "user": current_user(request, conn), "a": a, "b": b, "pair": None,
                "modes": [], "shared": [], "error": None, "q": None}
 
-        if not (a.isdigit() and b.isdigit()):
+        userid_a, userid_b = parse_userid(a), parse_userid(b)
+        if userid_a is None or userid_b is None:
             if a or b:
                 ctx["error"] = translate(get_locale(request), "两边都要填 userid（纯数字）")
             return templates.TemplateResponse(request, "compare.html", ctx)
 
         sides = {}
-        for key, value in (("a", int(a)), ("b", int(b))):
+        for key, value in (("a", userid_a), ("b", userid_b)):
             state = refresh_if_stale(conn, value, may_fetch=may_fetch(request, conn))
             if state.get("fetched"):
                 note_fetch(request, conn)

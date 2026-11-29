@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,10 +23,41 @@ SCHEMA_PATH = Path(__file__).resolve().parent.parent / "sql" / "schema.sqlite.sq
 #: 玩家数据超过这个时长就重新去 Gaijin 抓
 DEFAULT_TTL_HOURS = float(os.environ.get("WT_TTL_HOURS", "6"))
 
-#: 抓取失败后多久才允许再试，避免对着不存在的 userid 反复打
+#: 抓取失败后多久才允许再试，避免对着不存在的 userid 反复打。
+#: 这是首次失败的退避；之后每连续失败一次翻倍，封顶 FAILURE_BACKOFF_MAX_MINUTES。
 FAILURE_BACKOFF_MINUTES = 30
+FAILURE_BACKOFF_MAX_MINUTES = 7 * 24 * 60
+BACKOFF_MAX_DOUBLINGS = 16          # 2**16 × 30 分钟早已超过封顶，只为防移位溢出
 
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+#: 库结构版本，写在 SQLite 文件头的 ``PRAGMA user_version`` 里。
+#: **改 sql/schema.sqlite.sql 或新增 _migrate_* 时必须 +1**，否则已初始化的库
+#: 在请求路径上不会补跑新迁移（进程启动时的 init_schema 仍会照常执行）。
+SCHEMA_VERSION = 3
+
+_schema_lock = threading.Lock()
+
+
+#: SQLite INTEGER 的上界。更大的 Python int 绑定成 SQL 参数时直接 OverflowError。
+MAX_DB_INT = 2**63 - 1
+
+
+def parse_userid(text: str | None) -> int | None:
+    """把用户输入解析成 userid；不是纯 ASCII 数字或超出范围时返回 None。
+
+    ``str.isdigit()`` 会放行 '²' 这类上标数字，``int()`` 却解析不了（以前直接 500）；
+    超过 MAX_DB_INT 的数字则在查询 SQLite 时溢出。先截掉前导零再看长度，
+    超长输入也不会撞上 Python 的整数转换位数上限。
+    """
+    text = (text or "").strip()
+    if not text.isascii() or not text.isdecimal():
+        return None
+    digits = text.lstrip("0")
+    if not digits or len(digits) > len(str(MAX_DB_INT)):
+        return None
+    value = int(digits)
+    return value if value <= MAX_DB_INT else None
 
 
 def now_text() -> str:
@@ -53,10 +85,32 @@ def connect(path: str | os.PathLike[str] | None = None) -> sqlite3.Connection:
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
+    """建表 + 跑全部迁移。会写库，只该在启动、命令行工具或 ensure_schema 里调用。"""
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     _migrate_live_player(conn)
     _migrate_lookup_result_packet(conn)
     _migrate_live_session_owner(conn)
+    _migrate_user_fetch_backoff(conn)
+    _migrate_lookup_job_owner(conn)
+    conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """请求路径用：库已是当前版本就什么都不做。
+
+    以前每个页面请求都跑一遍 init_schema —— 整个建表脚本加一条真实写入的
+    upsert，等于每个 GET 都要拿写锁，WAL 的「读不被写阻塞」完全失效。
+    读 ``PRAGMA user_version`` 不需要写锁；只有全新或旧版本的库才会真正去建表/迁移。
+    """
+    if _schema_version(conn) >= SCHEMA_VERSION:
+        return
+    with _schema_lock:
+        if _schema_version(conn) < SCHEMA_VERSION:
+            init_schema(conn)
+
+
+def _schema_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
 
 
 def _migrate_live_player(conn: sqlite3.Connection) -> None:
@@ -120,6 +174,27 @@ def _migrate_live_session_owner(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_user_fetch_backoff(conn: sqlite3.Connection) -> None:
+    """给已有库补上连续失败计数。老库里已失败的行按 0 计，即仍是基础退避。"""
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(user)")}
+    if "fetch_fail_count" not in columns:
+        conn.execute(
+            "ALTER TABLE user ADD COLUMN fetch_fail_count INTEGER NOT NULL DEFAULT 0"
+        )
+
+
+def _migrate_lookup_job_owner(conn: sqlite3.Connection) -> None:
+    """给已有库的批量查询任务补上所属用户。老任务保持 NULL（不计量），TTL 到期自然清掉。"""
+
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(lookup_job)")}
+    if "owner_user_id" not in columns:
+        conn.execute(
+            "ALTER TABLE lookup_job "
+            "ADD COLUMN owner_user_id INTEGER REFERENCES account_user(id)"
+        )
+
+
 @contextmanager
 def session(path: str | os.PathLike[str] | None = None):
     conn = connect(path)
@@ -131,10 +206,33 @@ def session(path: str | os.PathLike[str] | None = None):
 
 # ---------------------------------------------------------------- 新鲜度
 
+def failure_backoff_minutes(fail_count: int | None) -> int:
+    """连续失败 n 次后的退避：30 分钟起步，每多失败一次翻倍，封顶 7 天。
+
+    固定 30 分钟退避恰好等于后台扫描间隔：封号/注销的玩家每轮都失败、每轮都被
+    重试，而它们的 datetime 永远最旧、永远排在队头，会把正常玩家的名额挤光。
+    """
+    doublings = min(max(int(fail_count or 0) - 1, 0), BACKOFF_MAX_DOUBLINGS)
+    return min(FAILURE_BACKOFF_MINUTES * 2 ** doublings, FAILURE_BACKOFF_MAX_MINUTES)
+
+
+#: failure_backoff_minutes 的 SQL 版，给批量挑选用。两边公式必须一致（有测试对拍）。
+#: 参数依次是 backoff_sql_params() 的三个值。
+BACKOFF_ELAPSED_SQL = (
+    "(fetch_failed_at IS NULL OR fetch_failed_at <= datetime('now', '-' || "
+    "min(? * (1 << min(max(fetch_fail_count - 1, 0), ?)), ?) || ' minutes'))"
+)
+
+
+def backoff_sql_params() -> tuple[int, int, int]:
+    return (FAILURE_BACKOFF_MINUTES, BACKOFF_MAX_DOUBLINGS, FAILURE_BACKOFF_MAX_MINUTES)
+
+
 def freshness(conn: sqlite3.Connection, userid: int) -> dict:
     """这个玩家的数据有多新，以及现在该不该重抓。"""
     row = conn.execute(
-        "SELECT datetime, fetch_failed_at, fetch_error FROM user WHERE id = ?",
+        """SELECT datetime, fetch_failed_at, fetch_error, fetch_fail_count
+           FROM user WHERE id = ?""",
         (userid,),
     ).fetchone()
 
@@ -145,9 +243,10 @@ def freshness(conn: sqlite3.Connection, userid: int) -> dict:
     fetched = parse_time(row["datetime"])
     failed = parse_time(row["fetch_failed_at"])
     now = datetime.now(timezone.utc)
+    backoff = timedelta(minutes=failure_backoff_minutes(row["fetch_fail_count"]))
 
     # 刚失败过就先别重试，免得对着坏 userid 反复打
-    if failed and now - failed < timedelta(minutes=FAILURE_BACKOFF_MINUTES):
+    if failed and now - failed < backoff:
         return {"known": True, "stale": False, "fetched_at": row["datetime"],
                 "age_hours": (now - fetched).total_seconds() / 3600 if fetched else None,
                 "reason": f"最近抓取失败（{row['fetch_error']}），退避中"}
@@ -168,12 +267,20 @@ def freshness(conn: sqlite3.Connection, userid: int) -> dict:
     }
 
 
-def mark_failure(conn: sqlite3.Connection, userid: int, error: str) -> None:
-    """记下抓取失败，供退避判断。用户行可能还不存在。"""
+def mark_failure(conn: sqlite3.Connection, userid: int, error: str, *,
+                 count: bool = True) -> None:
+    """记下抓取失败，供退避判断。用户行可能还不存在。
+
+    ``count=False`` 用于号池耗尽、配置缺失这类与该玩家无关的失败：照样进入基础
+    退避，但不累加连续失败次数，免得一次号池故障把正常玩家的退避越推越长。
+    """
+    step = 1 if count else 0
     conn.execute(
-        """INSERT INTO user (id, fetch_failed_at, fetch_error) VALUES (?, ?, ?)
+        """INSERT INTO user (id, fetch_failed_at, fetch_error, fetch_fail_count)
+           VALUES (?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
                fetch_failed_at = excluded.fetch_failed_at,
-               fetch_error = excluded.fetch_error""",
-        (userid, now_text(), error[:300]),
+               fetch_error = excluded.fetch_error,
+               fetch_fail_count = fetch_fail_count + ?""",
+        (userid, now_text(), error[:300], step, step),
     )

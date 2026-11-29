@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS user (
   background_id       INTEGER REFERENCES background(id),
   datetime            TEXT,               -- 本行最后刷新时间；6 小时 TTL 看它
   fetch_failed_at     TEXT,               -- 最近一次抓取失败时间，用于退避
-  fetch_error         TEXT
+  fetch_error         TEXT,
+  fetch_fail_count    INTEGER NOT NULL DEFAULT 0  -- 连续失败次数，退避时长按它翻倍
 );
 CREATE INDEX IF NOT EXISTS idx_user_nickname ON user(nickname);
 CREATE INDEX IF NOT EXISTS idx_user_datetime ON user(datetime);
@@ -246,6 +247,8 @@ CREATE TABLE IF NOT EXISTS lookup_job (
   result_json            TEXT,
   result_hash            TEXT,
   result_generated_at    TEXT,
+  -- 设备令牌提交的任务记下所属站点用户，上游抓取按其每日配额计量；共享 key 为 NULL
+  owner_user_id          INTEGER REFERENCES account_user(id),
   UNIQUE (client_key_fingerprint, client_request_id)
 );
 CREATE INDEX IF NOT EXISTS idx_lookup_job_expiry ON lookup_job(expires_at);

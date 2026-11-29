@@ -10,7 +10,9 @@ from itertools import count
 
 from nickname_text import nickname_key
 
+from .. import auth
 from .. import db as db_module
+from ..accounts.pool import NoAccountAvailable
 from ..db import DEFAULT_TTL_HOURS, connect, mark_failure, now_text
 from ..gaijin.client import (
     AmbiguousUserError,
@@ -286,9 +288,62 @@ class LiveFetchWorker:
                 self.sleep(self.retry_delay_seconds * (2 ** attempt))
         raise AssertionError("unreachable retry loop")
 
+    def _fetch_payer(self, conn, userid: int) -> str:
+        """这次上游抓取由谁付配额。返回 "charged" / "quota" / "unneeded"。
+
+        同一名玩家可能同时出现在几个人的对局里（车队一起开 Companion）：任一房主
+        还有配额就抓，并只扣那一位（管理员优先，不计数）；所有房主都用尽才放弃。
+        已没有进行中的对局需要这名玩家时直接不抓 —— 否则提交名单后立刻结束对局，
+        排队中的抓取就能绕开计量。无主局（本地关鉴权调试、共享 key 时代的旧局）不计量。
+        """
+        rows = conn.execute(
+            """SELECT DISTINCT s.owner_user_id, u.role
+               FROM live_player lp
+               JOIN live_session s ON s.id = lp.session_id
+               LEFT JOIN account_user u ON u.id = s.owner_user_id
+               WHERE lp.user_id = ? AND s.state <> 'ended'""",
+            (userid,),
+        ).fetchall()
+        if not rows:
+            return "unneeded"
+        owners = sorted(
+            (row["role"] != "admin", row["owner_user_id"])
+            for row in rows if row["owner_user_id"] is not None
+        )
+        if not owners:
+            return "charged"
+        for _non_admin, owner in owners:
+            try:
+                auth.charge_fetch(conn, owner)
+                return "charged"
+            except auth.QuotaExceeded:
+                continue
+        return "quota"
+
+    def _owner_has_quota(self, session_id: str) -> bool:
+        conn = connect(self.db_path)
+        try:
+            row = conn.execute(
+                "SELECT owner_user_id FROM live_session WHERE id = ?", (session_id,)
+            ).fetchone()
+            if row is None or row["owner_user_id"] is None:
+                return True
+            return auth.has_fetch_quota(conn, row["owner_user_id"])
+        finally:
+            conn.close()
+
     def _process(self, userid: int) -> None:
         conn = connect(self.db_path)
         try:
+            payer = self._fetch_payer(conn, userid)
+            if payer == "unneeded":
+                logger.info("实时玩家 userid=%s 已无进行中的对局需要，跳过抓取", userid)
+                return
+            if payer == "quota":
+                logger.info("实时玩家 userid=%s 未抓取：相关房主今日配额已用尽", userid)
+                # 不是玩家的问题：不进 mark_failure 的退避，只把行标成失败
+                self._mark_fetch_failed(conn, userid, auth.FETCH_QUOTA_EXHAUSTED)
+                return
             try:
                 data = self._with_retry(lambda: self.fetch(userid))
                 if not isinstance(data, Extracted):
@@ -302,7 +357,8 @@ class LiveFetchWorker:
                 logger.info("实时玩家 userid=%s 战绩已就绪", userid)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("实时玩家 userid=%s 抓取失败：%s", userid, exc)
-                mark_failure(conn, userid, str(exc))
+                mark_failure(conn, userid, str(exc),
+                             count=not isinstance(exc, NoAccountAvailable))
                 self._mark_fetch_failed(conn, userid, str(exc))
         finally:
             conn.close()
@@ -367,6 +423,16 @@ class LiveFetchWorker:
             resolution_state="resolving",
             stats_state="resolving",
         ):
+            return
+        if not self._owner_has_quota(task.session_id):
+            # 和网页搜索同一口径：昵称解析不扣次，但配额用尽后不再打上游
+            self._set_resolution(
+                task,
+                userid=None,
+                resolution_state="failed",
+                stats_state="failed",
+                error=auth.FETCH_QUOTA_EXHAUSTED,
+            )
             return
         try:
             match = self._with_retry(

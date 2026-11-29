@@ -10,13 +10,16 @@ Cookie 设置说明（三个属性缺一不可）：
 from __future__ import annotations
 
 import logging
+import math
 import os
+from typing import Annotated
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Path, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import auth
-from ..db import connect, init_schema
+from ..db import MAX_DB_INT, connect, ensure_schema
+from ..ratelimit import SlidingWindowLimiter
 from .i18n import templates
 
 logger = logging.getLogger(__name__)
@@ -27,10 +30,21 @@ router = APIRouter()
 #: 只有这种场景才允许关掉，线上必须为 True。
 SECURE_COOKIES = os.environ.get("WT_INSECURE_COOKIES", "") != "1"
 
+#: 同一来源 IP 5 分钟内最多 20 次登录/注册提交（两者共用额度）。
+#: 每次提交都要做一次 argon2，不限速等于把 CPU、内存和暴力破解的口子一起敞开。
+AUTH_ATTEMPTS = SlidingWindowLimiter(limit=20, window_seconds=300)
+TOO_MANY_ATTEMPTS = "尝试次数过多，请稍后再试"
+BUSY_RETRY_SECONDS = 5
+
+
+def reset_auth_rate_limits() -> None:
+    """仅供测试重置进程内的登录限速状态。"""
+    AUTH_ATTEMPTS.reset()
+
 
 def _db():
     conn = connect()
-    init_schema(conn)
+    ensure_schema(conn)
     return conn
 
 
@@ -72,6 +86,13 @@ def _page(request, template: str, ctx: dict, status: int = 200):
                                       status_code=status)
 
 
+def _retry_page(request, ctx: dict, *, status: int, error: str, retry_after: float):
+    """限速（429）或哈希名额满（503）：照常回显表单，并告诉客户端多久后再试。"""
+    response = _page(request, "login.html", {**ctx, "error": error}, status=status)
+    response.headers["Retry-After"] = str(max(1, math.ceil(retry_after)))
+    return response
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_form(request: Request, next: str = "/"):
     target = _safe_next(next)
@@ -88,14 +109,20 @@ def login_form(request: Request, next: str = "/"):
 def login_submit(request: Request, username: str = Form(...),
                  password: str = Form(...), next: str = Form("/")):
     target = _safe_next(next)
+    form = {"mode": "login", "next": target, "username": username}
+    retry_after = AUTH_ATTEMPTS.hit(_client_ip(request))
+    if retry_after is not None:
+        return _retry_page(request, form, status=429, error=TOO_MANY_ATTEMPTS,
+                           retry_after=retry_after)
     conn = _db()
     try:
         try:
             user = auth.authenticate(conn, username, password)
+        except auth.AuthBusy as exc:
+            return _retry_page(request, form, status=503, error=str(exc),
+                               retry_after=BUSY_RETRY_SECONDS)
         except auth.AuthError as exc:
-            return _page(request, "login.html",
-                         {"mode": "login", "next": target, "error": str(exc),
-                          "username": username}, status=401)
+            return _page(request, "login.html", {**form, "error": str(exc)}, status=401)
 
         token = auth.start_session(
             conn, user,
@@ -117,14 +144,20 @@ def register_form(request: Request, invite: str = ""):
 @router.post("/register")
 def register_submit(request: Request, username: str = Form(...),
                     password: str = Form(...), invite: str = Form(...)):
+    form = {"mode": "register", "username": username, "invite": invite}
+    retry_after = AUTH_ATTEMPTS.hit(_client_ip(request))
+    if retry_after is not None:
+        return _retry_page(request, form, status=429, error=TOO_MANY_ATTEMPTS,
+                           retry_after=retry_after)
     conn = _db()
     try:
         try:
             user = auth.register(conn, username, password, invite)
+        except auth.AuthBusy as exc:
+            return _retry_page(request, form, status=503, error=str(exc),
+                               retry_after=BUSY_RETRY_SECONDS)
         except auth.AuthError as exc:
-            return _page(request, "login.html",
-                         {"mode": "register", "error": str(exc),
-                          "username": username, "invite": invite}, status=400)
+            return _page(request, "login.html", {**form, "error": str(exc)}, status=400)
 
         token = auth.start_session(
             conn, user,
@@ -202,7 +235,8 @@ def new_device_token(request: Request, label: str = Form("")):
 
 
 @router.post("/account/device/{token_id}/revoke")
-def revoke_device(request: Request, token_id: int):
+def revoke_device(request: Request,
+                  token_id: Annotated[int, Path(ge=1, le=MAX_DB_INT)]):
     conn = _db()
     try:
         user = current_user(request, conn)

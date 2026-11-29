@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..db import MAX_DB_INT
+
 
 Domain = Literal["air", "ground", "naval", "unknown"]
 Mode = Literal["arcade", "historical", "simulation", "unknown"]
@@ -37,7 +39,7 @@ class RosterPlayer(LiveApiModel):
     row: int = Field(ge=0, le=63)
     raw_name: str = Field(min_length=1, max_length=64)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
-    userid: int | None = Field(default=None, gt=0)
+    userid: int | None = Field(default=None, gt=0, le=MAX_DB_INT)
 
 
 class RosterTeams(LiveApiModel):
@@ -54,7 +56,7 @@ class RosterTeams(LiveApiModel):
 
 
 class RosterRequest(LiveApiModel):
-    revision: int = Field(ge=1)
+    revision: int = Field(ge=1, le=MAX_DB_INT)
     roster_hash: str | None = Field(default=None, min_length=16, max_length=128)
     provider: str = Field(default="ocr", max_length=40)
     captured_at: str | None = Field(default=None, max_length=40)

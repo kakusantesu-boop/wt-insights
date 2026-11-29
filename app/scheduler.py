@@ -13,7 +13,15 @@ import os
 import threading
 import time
 
-from .db import DEFAULT_TTL_HOURS, connect, freshness, init_schema, mark_failure
+from .db import (
+    BACKOFF_ELAPSED_SQL,
+    DEFAULT_TTL_HOURS,
+    backoff_sql_params,
+    connect,
+    ensure_schema,
+    freshness,
+    mark_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,26 +38,35 @@ _thread: threading.Thread | None = None
 
 
 def _stale_userids(conn, limit: int) -> list[int]:
+    """该刷新的玩家：数据已过 TTL，且不在失败退避期内。
+
+    以前只按 datetime 取最旧的 N 个：一直失败的玩家（封号、注销）datetime 永远
+    不更新，永远排在队头，每轮都被重试，正常玩家一个名额都轮不到。现在
+    退避期内的直接不选，并且先按连续失败次数、再按数据新旧排序 ——
+    正常玩家永远排在反复失败的玩家前面。
+    """
     rows = conn.execute(
-        """SELECT id FROM user
-           WHERE datetime IS NOT NULL
-             AND datetime <= datetime('now', ?)
-           ORDER BY datetime
-           LIMIT ?""",
-        (f"-{DEFAULT_TTL_HOURS} hours", limit),
+        f"""SELECT id FROM user
+            WHERE datetime IS NOT NULL
+              AND datetime <= datetime('now', ?)
+              AND {BACKOFF_ELAPSED_SQL}
+            ORDER BY fetch_fail_count, datetime
+            LIMIT ?""",
+        (f"-{DEFAULT_TTL_HOURS} hours", *backoff_sql_params(), limit),
     ).fetchall()
     return [row[0] for row in rows]
 
 
 def refresh_round(limit: int = MAX_PER_ROUND) -> dict:
     """刷新一轮过期玩家。返回统计，方便测试和排查。"""
+    from .accounts.pool import NoAccountAvailable
     from .ingest.extract import extract
     from .ingest.store import Store
     from .web.site import get_client
 
     conn = connect()
     try:
-        init_schema(conn)
+        ensure_schema(conn)
         userids = _stale_userids(conn, limit)
         if not userids:
             return {"scanned": 0, "refreshed": 0, "failed": 0}
@@ -64,6 +81,11 @@ def refresh_round(limit: int = MAX_PER_ROUND) -> dict:
             try:
                 store.save(extract(client.fetch_userstat(userid)))
                 refreshed += 1
+            except NoAccountAvailable as exc:
+                # 号池整体不可用（全部隔离/冷却中）：后面的玩家同样抓不了，
+                # 而且这不是玩家的问题 —— 不记失败，本轮直接收工。
+                logger.warning("号池暂无可用账号，本轮后台刷新提前结束：%s", exc)
+                break
             except Exception as exc:  # noqa: BLE001
                 logger.warning("后台刷新 userid=%s 失败：%s", userid, exc)
                 mark_failure(conn, userid, str(exc))

@@ -10,7 +10,9 @@ from datetime import datetime, timezone
 
 from nickname_text import nickname_key
 
+from .. import auth
 from .. import db as db_module
+from ..accounts.pool import NoAccountAvailable
 from ..db import DEFAULT_TTL_HOURS, connect, mark_failure, parse_time
 from ..gaijin.client import (
     AmbiguousUserError,
@@ -217,6 +219,20 @@ class LookupWorker:
         )
 
     def _resolve_entry(self, conn, job, entry) -> int | None:
+        owner = job["owner_user_id"]
+        if owner is not None and not auth.has_fetch_quota(conn, owner):
+            # 和网页搜索同一口径：昵称解析不扣次，但配额用尽后不再打上游
+            self._terminal(
+                conn,
+                job_id=job["id"],
+                entry_id=entry["entry_id"],
+                user_id=None,
+                resolution_state="failed",
+                stats_state="failed",
+                refresh_state="failed",
+                error=auth.FETCH_QUOTA_EXHAUSTED,
+            )
+            return None
         service.set_entry(
             conn,
             job_id=job["id"],
@@ -330,6 +346,14 @@ class LookupWorker:
             )
             return
 
+        owner = job["owner_user_id"]
+        if owner is not None:
+            try:
+                auth.charge_fetch(conn, owner)
+            except auth.QuotaExceeded:
+                self._quota_exhausted(conn, job, entry, userid, old_stat)
+                return
+
         service.set_entry(
             conn,
             job_id=job["id"],
@@ -369,7 +393,8 @@ class LookupWorker:
                 userid,
                 type(exc).__name__,
             )
-            mark_failure(conn, userid, type(exc).__name__)
+            mark_failure(conn, userid, type(exc).__name__,
+                         count=not isinstance(exc, NoAccountAvailable))
             if old_stat is not None:
                 fallback_state = (
                     "ready"
@@ -397,6 +422,36 @@ class LookupWorker:
                     refresh_state="failed",
                     error="stats unavailable after retries",
                 )
+
+    def _quota_exhausted(self, conn, job, entry, userid: int, old_stat) -> None:
+        """配额用尽：有缓存就照常给缓存（标 refresh_failed），没有就判失败。
+
+        不调 mark_failure —— 不是这名玩家的问题，不该让他进抓取退避。
+        """
+        if old_stat is not None:
+            self._terminal(
+                conn,
+                job_id=job["id"],
+                entry_id=entry["entry_id"],
+                user_id=userid,
+                resolution_state="resolved",
+                stats_state=(
+                    "ready" if int(old_stat.get("sessions") or 0) > 0 else "no_stats"
+                ),
+                refresh_state="refresh_failed",
+                error=f"{auth.FETCH_QUOTA_EXHAUSTED}; serving cached data",
+            )
+        else:
+            self._terminal(
+                conn,
+                job_id=job["id"],
+                entry_id=entry["entry_id"],
+                user_id=userid,
+                resolution_state="resolved",
+                stats_state="failed",
+                refresh_state="failed",
+                error=auth.FETCH_QUOTA_EXHAUSTED,
+            )
 
     def _process_job_turn(self, job_id: str) -> bool:
         """Process at most one entry transition, then yield to another job.

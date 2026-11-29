@@ -4,6 +4,8 @@
 !app/**
 !sql/
 !sql/**
+!tools/
+!tools/**
 !fetch.py
 !manage.py
 !nickname_text.py
