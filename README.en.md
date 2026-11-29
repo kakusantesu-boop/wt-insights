@@ -1,22 +1,89 @@
-# WT Insights
+# WT Insights · 水表鸡 — Self-Hosted War Thunder Statistics & Live Scoreboard Companion
 
 [简体中文](README.md) · English · [Русский](README.ru.md)
 
-WT Insights is a self-hosted War Thunder statistics site. It shows per-vehicle records by game mode, including spawns, wins and losses, kills, earnings, experience, and modification progress where available. You can compare players, browse the local leaderboard, or pair the site with a Windows Companion that reads the scoreboard during a match and opens a live dashboard.
+![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)
+![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg)
+![Stack: FastAPI + SQLite](https://img.shields.io/badge/Server-FastAPI%20%2B%20SQLite-199e70.svg)
+![Companion: Windows + RapidOCR](https://img.shields.io/badge/Companion-Windows%20%2B%20RapidOCR-d95926.svg)
+![Languages: 中文 | EN | RU](https://img.shields.io/badge/i18n-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20%7C%20EN%20%7C%20RU-6c5ce7.svg)
 
-The website and the Companion dashboard support Simplified Chinese, English, and Russian. Pick a language in either interface, or append `?lang=zh-CN`, `?lang=en`, or `?lang=ru` to the page URL. The website remembers your choice in a cookie and uses your browser preferences on the first visit. The Companion launcher and command-line help also accept `WT_COMPANION_LANG`. Player names remain as entered, and vehicle names depend on the installed catalog.
+**WT Insights (水表鸡)** is a self-hosted **War Thunder statistics website and Windows live scoreboard companion** built for individual players and squadrons.
 
-## How it works
+The server queries Gaijin's War Thunder client backend directly and decodes FAT BLK records without scraping third-party stats sites. It displays per-vehicle performance across Arcade (AB), Realistic (RB), and Simulator (SB) battles—including spawns, win rate, K/D, K/R, Silver Lions, experience, and modification progress—alongside a **BR × Nation heatmap**, **historical win-rate trends**, **head-to-head player comparisons**, and a **local leaderboard**. Paired with the **Windows Companion**, holding `Tab` during a match reads the scoreboard locally via RapidOCR (or a JSON file / numeric ID mode) and streams live team metrics and relative threat grades to your browser over SSE.
+
+**Quick Navigation**: [Key Features](#key-features) · [Screenshots & Showcase](#screenshots--showcase) · [Architecture & How It Works](#architecture--how-it-works) · [Using the Website](#using-the-website) · [Starting the Server](#starting-the-server) · [Windows Companion Setup](#connect-the-windows-companion) · [Access & Privacy](#access-and-privacy) · [Troubleshooting](#troubleshooting) · [Checks & Layout](#checks-and-project-layout) · [License](#license)
+
+---
+
+## Key Features
+
+| Area | Highlights |
+| --- | --- |
+| **Direct Protocol & Local Cache** | Fetches and decodes FAT BLK binary responses from the War Thunder client backend; includes pooled account rate limiting, token refresh, failure quarantine, and SQLite time-series snapshots (6-hour default TTL with background refresh). |
+| **Rich Per-Vehicle Analytics** | Player overview with AB / RB / SB mode cards, class breakdown, nation ownership & elite rate, top vehicles, inline SVG win-rate trends, an interactive **BR × Nation heatmap** (K/D, Win Rate, Missions, K/R), and multi-facet vehicle table sorting/filtering. |
+| **Live Scoreboard Companion** | Polls local `127.0.0.1:8111` telemetry on Windows to detect match start/end; captures both teams locally via RapidOCR while holding `Tab` (or JSON / numeric ID modes) and pushes real-time `S / A / B / C` relative threat tables over SSE. |
+| **Compare & Local Leaderboard** | Side-by-side mode deltas and shared-vehicle comparisons on `/compare`; filterable local rankings by mode, vehicle, and minimum spawn count on `/leaderboard`. |
+| **Native 3-Language UI & Themes** | Full **Simplified Chinese, English, and Russian** UI across both website and Companion dashboard (`?lang=zh-CN\|en\|ru`, cookie persistence, `WT_COMPANION_LANG`), plus dark-first and light themes. |
+| **Clear Access & Privacy Controls** | Invite-only user registration, Argon2 password hashes, revocable per-device tokens (`wtd_`), and per-session `members` / `private` visibility lock. **No screenshot pixels are ever uploaded during standard live play.** |
+
+---
+
+## Screenshots & Showcase
+
+> All screenshots below were captured from a local demo instance using **100% fictional players, squadrons, IDs, and synthetic statistics**. No real player data or live deployment details are shown.
+
+### 1. Live Match Dashboard (`/live`)
+
+Once a match is detected and the roster is captured, the server resolves player IDs, fills cache misses, computes heuristic `S / A / B / C` threat grades for the selected battle domain and mode, and streams updates to the browser over SSE with unified sorting, visibility lock controls, and an optional AI briefing section.
+
+![Live Match Dashboard](docs/images/live-match-dashboard.png)
+
+### 2. Player Overview & Win-Rate Trends (`/p/<userid>`)
+
+Summarizes Arcade, Realistic, and Simulator win rate, K/D, K/R, and spawn share alongside class performance, nation ownership/elite completion bars, top vehicles, and an inline SVG win-rate trend chart built from collected snapshots.
+
+![Player Overview and Win-Rate Trends](docs/images/player-overview.png)
+
+### 3. BR × Nation Heatmap (`/p/<userid>#heatmap`)
+
+Aggregates raw counters first before computing ratios across War Thunder's ±1.0 matchmaking BR bands and tech-tree nations. Switch seamlessly between **K/D**, **Win Rate** (diverging scale anchored at 50%), **Missions**, and **K/R** across AB, RB, and SB modes.
+
+![BR x Nation Heatmap](docs/images/player-heatmap.png)
+
+### 4. Per-Vehicle Records & Multi-Facet Filters (`/p/<userid>#vehicles`)
+
+Search localized vehicle names or internal keys, expand multi-select filters for **Mode, Type, Rank, and Nation**, and sort any column—missions, spawns, win rate, kills, deaths, K/D, K/R, or Silver Lions—with client-side pagination.
+
+![Per-Vehicle Records and Filters](docs/images/player-vehicles.png)
+
+### 5. Head-to-Head Player Comparison (`/compare`)
+
+Compare two numeric player IDs side by side with mode-level deltas and a dedicated **Shared Vehicles** table highlighting vehicles both players have played.
+
+![Player Comparison and Shared Vehicles](docs/images/player-compare.png)
+
+### 6. Windows Companion Local Diagnostics & OCR Dashboard
+
+Runs strictly on loopback (`127.0.0.1`) to report `8111` telemetry health, recognized team counts, upload state, and a one-click jump to the live match panel—plus active OCR resolution/scale/profile readouts and local override settings with Chinese / English / Russian switching.
+
+![Windows Companion Local Dashboard](docs/images/companion-dashboard.png)
+
+---
+
+## Architecture & How It Works
+
+![WT Insights Dual-Pipeline Architecture](docs/images/architecture-overview.png)
 
 ### Player statistics
 
-1. Searching by player ID opens that profile directly. A nickname search checks SQLite first. A signed-in visitor with fetch permission can also request upstream nickname matches.
-2. The server takes a usable upstream account from its pool and obtains or reuses a token. The pool spaces requests globally and per account, refreshes tokens before expiry, and temporarily quarantines repeatedly failing accounts. Upstream login uses TLS certificate verification.
-3. The server requests a player-statistics record from Gaijin's War Thunder client backend. This project uses the game's client protocol, so upstream changes, authentication failures and rate limits can affect it. Neither the website nor the Companion scrapes third-party statistics sites.
-4. The decoder reads the FAT BLK binary, rebuilds the nested blocks, and extracts the player, vehicle, mode and modification records. The vehicle counters live under `userstat/<mode>/total/<vehicle>`. The mode keys `arcade`, `historical` and `simulation` correspond to Arcade, Realistic and Simulator battles.
-5. The ingest layer writes the normalized records and snapshots to SQLite using batched writes. The cached results power the profile, comparison, charts and leaderboard. By default a snapshot is fresh for six hours. A background task refreshes stale records, and a failed refresh leaves a previously saved snapshot available.
+1. Searching by player ID opens that profile directly. A nickname search checks SQLite first; a signed-in visitor with fetch permission can also request upstream nickname prefix matches.
+2. The server borrows a usable upstream account from its pool and obtains or reuses a JWT token. Upstream login enforces TLS certificate verification. The pool spaces requests globally and per account, refreshes tokens before expiry, and temporarily quarantines repeatedly failing accounts.
+3. Statistics records come from Gaijin's War Thunder client backend. Because this project uses the game's client protocol, upstream changes, authentication failures, and rate limits can affect availability. Neither the website nor the Companion scrapes third-party statistics sites.
+4. The decoder reads the FAT BLK binary, rebuilds the nested blocks, and extracts player, vehicle, mode, and modification records. Vehicle counters live under `userstat/<mode>/total/<vehicle>`, where `arcade`, `historical`, and `simulation` map to Arcade, Realistic, and Simulator battles.
+5. The ingest layer batch-writes normalized records and snapshots to SQLite. Cached results power profiles, comparisons, charts, and the leaderboard. By default a snapshot stays fresh for six hours; a background task refreshes stale records while keeping the previous snapshot visible if a refresh fails.
 
-The leaderboard ranks players already present in your database. Charts reflect the snapshots your instance has collected and build up over time. The optional vehicle catalog enriches internal vehicle keys with names, nations, types, ranks and mode-specific battle ratings. The FAT BLK decoder follows the format described by the [wt_blk project](https://github.com/Warthunder-Open-Source-Foundation/wt_blk). The project builds on ideas from [thunderinsights](https://github.com/djandDK/thunderinsights).
+The leaderboard ranks players already present in your database. Historical trend charts accumulate as your instance collects multiple snapshots over time. The optional vehicle catalog enriches internal vehicle keys with localized names, nations, types, ranks, and mode-specific battle ratings. The FAT BLK decoder follows the format documented by [wt_blk](https://github.com/Warthunder-Open-Source-Foundation/wt_blk), and the project builds on design ideas from [thunderinsights](https://github.com/djandDK/thunderinsights).
 
 ### Live matches
 
@@ -25,25 +92,33 @@ War Thunder on Windows
   -> localhost:8111 signals
   -> Companion detects match start and end
   -> local JSON file or scoreboard OCR supplies both teams
-  -> HTTPS uploads to the live session API
+  -> HTTPS uploads with device token (wtd_) to the live session API
   -> the server resolves IDs, refreshes cache misses and computes metrics
   -> the logged-in browser receives live updates over SSE
 ```
 
-The local game endpoint provides detection signals. The Companion builds the roster separately and uses successive positive polls and grace periods to handle brief interruptions such as respawns. A positive numeric ID can go straight to statistics lookup. For a nickname, the server checks its cache and resolves upstream prefix matches against the normalized name. Ambiguous and unresolved entries have their own states.
+The local `8111` game endpoint supplies match detection signals while the roster comes from a separate source. Successive positive polls and departure grace periods handle brief interruptions such as respawns. Numeric IDs go straight to statistics lookup; nicknames check the local cache first and match normalized names against upstream prefix candidates, clearly surfacing unresolved or ambiguous rows.
 
-The live panel combines historical aggregate metrics into a heuristic score for the selected battle domain and mode. Missing or unfamiliar players may stay pending or unavailable. The grade describes historical statistics and cannot establish the player's role, current vehicle, or what will happen in the match. The server can produce a live panel without an AI service. The separate `app/ai/` modules implement optional, versioned prompt and output validation for OpenAI-compatible services. Check the integration and your data-sharing settings before adding model calls.
+The live panel combines historical aggregate metrics into a heuristic score and `S / A / B / C` grade for the selected battle domain and mode. Missing or low-sample players stay pending or unavailable. Grades summarize historical records only and cannot establish a player's current vehicle, tactical role, or match outcome. The live panel runs independently of any AI service; the separate `app/ai/` modules provide optional versioned prompts and structured output validation for OpenAI-compatible endpoints. Review your data-sharing policy and server settings before enabling model calls.
 
-## Use the website
+### Multilingual support
 
-- Search by nickname or numeric ID on the home page. Filter the vehicle table on a player profile by mode, type, rank and nation. Select a column heading to sort it. The battle-rating heatmap needs the applied vehicle catalog. Win rate divides wins by missions, which are wins plus losses. Multiple spawns can occur in a single mission.
-- Open `/compare` and enter two numeric player IDs. The page shows differences by mode and compares vehicles both players have used.
-- Open `/leaderboard` to select a mode, set a minimum spawn count and optionally filter by vehicle. The rankings use data already in your instance.
-- Open `/live` to see matches you can access. Manage your device tokens and session history in `/account`.
+Both the website and the Companion dashboard support Simplified Chinese, English, and Russian. Pick a language in either UI or append `?lang=zh-CN`, `?lang=en`, or `?lang=ru` to the URL. The website inspects browser preferences on first visit and remembers your choice via cookie; the Companion launcher and CLI help also accept `WT_COMPANION_LANG`. Player nicknames remain as entered, and vehicle names depend on the installed catalog.
 
-## Start the server
+---
 
-The server uses Python 3.12, FastAPI, Uvicorn and SQLite. The live queues and rate limiter live inside the process. Run **one Uvicorn worker** per instance and keep its data directory on persistent storage.
+## Using the Website
+
+- **Search & Profiles (`/`, `/p/<userid>`)**: Search by nickname or numeric ID on the home page. Switch between Overview, Heatmap, and Vehicles on a player profile; filter by mode, type, rank, and nation, and click column headings to sort. The BR heatmap requires the applied vehicle catalog. Win rate divides wins by missions (`wins + losses`), since multiple spawns can occur in one mission.
+- **Comparison (`/compare`)**: Enter two numeric player IDs to see mode-level differences and compare vehicles both players have used.
+- **Leaderboard (`/leaderboard`)**: Select a mode, set a minimum spawn count, and optionally filter by vehicle using data stored in your instance.
+- **Live Matches & Account (`/live`, `/account`)**: Browse active matches you have permission to view on `/live`, and manage invite codes (admin), quotas, device tokens, and session history on `/account`.
+
+---
+
+## Starting the Server
+
+The server uses Python 3.12, FastAPI, Uvicorn, and SQLite. Because live queues and rate limiters live in process memory, run **one Uvicorn worker** per instance and keep the data directory on persistent storage.
 
 ```bash
 git clone https://github.com/kakusantesu-boop/wt-insights.git
@@ -52,7 +127,7 @@ cd wt-insights
 
 ### Local development
 
-Run the commands from the repository root. These commands start an empty site using an isolated virtual environment.
+Run the commands below from the repository root to start an empty site in a virtual environment:
 
 ```bash
 python3.12 -m venv .venv
@@ -62,45 +137,46 @@ python manage.py init-db
 python -m uvicorn app.api.main:app --host 127.0.0.1 --port 8010 --workers 1
 ```
 
-On Windows PowerShell use `py -3.12 -m venv .venv` and `& .\.venv\Scripts\python.exe` in place of `python` after creating the environment. Open `http://127.0.0.1:8010/` and check `http://127.0.0.1:8010/api/health`. An empty instance starts without an upstream account. To test account features, export the `WT_ADMIN_USER` and `WT_ADMIN_PASSWORD` variables described below into the local server environment before startup. A direct Uvicorn invocation does not automatically load the Compose `.env` file. To test sign-in over local HTTP, set `WT_INSECURE_COOKIES=1` before starting Uvicorn while keeping the listener on loopback. Deployments should use HTTPS and the default secure cookies.
+On Windows PowerShell use `py -3.12 -m venv .venv` and `& .\.venv\Scripts\python.exe` in place of `python`. Open `http://127.0.0.1:8010/` and verify `http://127.0.0.1:8010/api/health`. An empty instance starts without an upstream account. To test account sign-in locally, export `WT_ADMIN_USER` and `WT_ADMIN_PASSWORD` into the local server environment before startup (running Uvicorn directly does not load Compose's `.env`). For loopback-only local HTTP testing, set `WT_INSECURE_COOKIES=1`; production deployments should always use HTTPS and default secure cookies.
 
 ### Production with Docker Compose
 
-1. Copy [accounts.yaml.example](accounts.yaml.example) to `accounts.yaml`. Configure an upstream account you are authorized to use if you want to fetch live player data. The client-protocol login implemented here requires a JWT from the upstream login response and cannot complete an interactive two-factor challenge. Keep multi-factor authentication on your main account. For a server that only displays an existing database, set the file contents to `accounts: []`.
-2. Set `WT_ADMIN_USER` and `WT_ADMIN_PASSWORD` in a protected deployment `.env` before the first start. Choose a unique password. The server creates an administrator if that username is absent. Changing the environment value later does not reset an existing password. Replace these illustrative values before starting.
+1. Copy [accounts.yaml.example](accounts.yaml.example) to `accounts.yaml`. Add an upstream account you are authorized to use if you want live fetches. Client-protocol sign-in expects a JWT from the upstream login response and cannot complete an interactive 2FA challenge—keep multi-factor authentication enabled on your main account. For a read-only archive instance, set the file to `accounts: []`.
+2. Before the first launch, set `WT_ADMIN_USER` and `WT_ADMIN_PASSWORD` in a protected deployment `.env` using a unique password. The server creates the administrator if that username does not exist yet; changing the environment variable later does not reset an existing password:
 
    ```dotenv
    WT_ADMIN_USER=site_admin
    WT_ADMIN_PASSWORD=replace-with-a-unique-password
    ```
-3. Start the service and check the loopback port.
 
-```bash
-docker compose up -d --build
-curl --fail http://127.0.0.1:8010/api/health
-docker compose logs --tail=100 api
-```
+3. Build, start, and verify the loopback health endpoint:
 
-4. Point your reverse proxy at `127.0.0.1:8010`. Set the real hostname and enable HTTPS. With Caddy, use [deploy/Caddyfile.wt](deploy/Caddyfile.wt) as a template and set the upstream port to the one you started. Keep response buffering off for the SSE endpoint. Keep the direct Uvicorn port on loopback.
-5. Sign in at `/login` as the administrator. Create a one-time invite from `/account` to sign up a separate ordinary user at `/register`. The dashboard supports revocable per-device tokens from `/account`. The plaintext token appears once.
+   ```bash
+   docker compose up -d --build
+   curl --fail http://127.0.0.1:8010/api/health
+   docker compose logs --tail=100 api
+   ```
 
-Compose mounts `./data` for persistent SQLite and catalog storage and `./accounts.yaml` read-only. You can alternatively adapt the [systemd unit](deploy/wt-insights.service) to a dedicated service user, a release path and a private environment file. The deployment and the reverse proxy must agree on the upstream port.
+4. Point your reverse proxy at `127.0.0.1:8010`, configure your domain and HTTPS, and keep Uvicorn bound to loopback only. For Caddy, adapt [deploy/Caddyfile.wt](deploy/Caddyfile.wt), matching your upstream port and keeping response buffering disabled for SSE.
+5. Sign in at `/login` as the administrator. Create one-time invites on `/account` so regular users can register at `/register`. Issue and revoke per-device Companion tokens on `/account` (plaintext is shown only once).
+
+Compose mounts `./data` for persistent SQLite and catalog storage and `./accounts.yaml` read-only. You can alternatively adapt the [systemd unit](deploy/wt-insights.service) for a dedicated OS user, installation path, and private environment file. Ensure the service and reverse proxy agree on the upstream port.
 
 | Variable | Purpose |
 | --- | --- |
-| `WT_DB` | SQLite path for a direct installation, default `data/wt.sqlite3` |
+| `WT_DB` | SQLite path for direct installations, default `data/wt.sqlite3` |
 | `ACCOUNTS_FILE` | Upstream credential file, default `accounts.yaml` |
-| `WT_TTL_HOURS` | Statistics cache freshness window, default 6 |
+| `WT_TTL_HOURS` | Statistics cache freshness window, default 6 hours |
 | `WT_DAILY_QUOTA` | Starting daily fetch quota for newly registered users |
-| `WT_LIVE_RETENTION_DAYS` | Server cleanup age for ended or inactive live sessions, default 7 days |
+| `WT_LIVE_RETENTION_DAYS` | Retention period for ended or inactive live sessions, default 7 days |
 | `WT_LOOKUP_API_KEYS` | Optional client tokens for the separate private batch-lookup API |
-| `API_PORT` | Docker Compose's loopback host port, default 8010 |
+| `API_PORT` | Host loopback port for Docker Compose, default 8010 |
 
-Configure variables in the service environment. For Compose, use the variables wired in [docker-compose.yml](docker-compose.yml) and add anything else explicitly to the service environment. Website accounts and upstream game accounts are separate. The optional private lookup keys do not substitute for a live device token.
+Pass variables into the server process environment. With Compose, rely on the variables wired in [docker-compose.yml](docker-compose.yml) and explicitly add any extra variables needed. Website accounts and upstream game accounts are separate, and live session uploads require a device token.
 
 ### Import, refresh and back up data
 
-Run management commands with the same database path as the server. Substitute a player ID you have permission to query for the illustrative `123456`.
+Run management commands against the same database path used by the server, substituting a player ID you have permission to query for the illustrative `123456`:
 
 ```bash
 python manage.py fetch 123456
@@ -111,13 +187,15 @@ python manage.py apply-catalog
 python backup.py --keep 14
 ```
 
-`fetch.py 123456 --top 20` prints a live record without importing it. `manage.py import-sample` imports an existing FAT BLK recording from a local file. The catalog builder downloads external data and writes `data/vehicles.json`. Apply it after importing records if you want to enrich vehicles already in SQLite. Backups use SQLite's online backup API and contain the database contents. Keep them private, protect the corresponding storage, and check restoration on a test instance before relying on them.
+`fetch.py 123456 --top 20` prints a live record without writing to SQLite, and `manage.py import-sample` imports a local FAT BLK file. `tools/build_catalog.py --download` generates `data/vehicles.json`; run `apply-catalog` after importing players to enrich stored vehicles with localized names and BR metadata. `backup.py` uses SQLite's online backup API—store archives privately and verify restoration on a test instance.
+
+---
 
 ## Connect the Windows Companion
 
-1. Start the site and sign in. On `/account`, create a device token with the `wtd_` prefix. Copy it when issued. Revoke it there if you lose it or suspect a leak.
-2. Open PowerShell in the repository root and prepare the client. Set `server.base_url` in `companion.yaml` to your site's HTTPS origin. For local-only testing on the same computer, `http://127.0.0.1:8010` is supported.
-3. Use a test roster first. Replace the names in `roster.json` with consented test players if you want the server to fetch results. For file mode the roster has to be updated when the match starts, so the client can distinguish it from a previous match.
+1. Sign in to your site, visit `/account`, and generate a device token (`wtd_` prefix). Copy it immediately; revoke it from the same page if lost or compromised.
+2. Open PowerShell in the repository root, copy the example config, and set `server.base_url` in `companion.yaml` to your site's HTTPS origin (`http://127.0.0.1:8010` is allowed for local-only testing).
+3. Start with file roster mode: replace the names in `roster.json` with consented test players and update the file when a match begins so the client detects it as fresh for the current match.
 
 ```powershell
 py -3.12 -m venv .venv
@@ -131,11 +209,11 @@ $env:WT_COMPANION_LANG = 'en'
 & .\.venv\Scripts\python.exe -m companion run --config companion.yaml
 ```
 
-The browser normally opens the local settings and diagnostics dashboard. If it does not, use the loopback link printed by the process. Enter a match, wait for the detected state, and open the remote match panel from the dashboard. Stay signed in on the correct site in that browser. The dashboard can override local OCR settings. The `reset-local-settings` subcommand removes its saved overrides.
+The browser usually opens the local settings and diagnostics dashboard automatically (otherwise open the loopback URL printed in the console). Enter a match, wait for detection, and open the remote live panel from the dashboard while signed in on the target site. Settings saved from the local dashboard override YAML OCR options; run `reset-local-settings` to clear them.
 
 ### Enable OCR
 
-Install the Windows OCR dependencies. Set `roster.provider: ocr` in `companion.yaml` and set `roster.ocr.battle.domain` to `air`, `ground`, or `naval`. Set `roster.ocr.battle.mode` to `arcade`, `historical`, or `simulation`, since the detection signal does not reliably identify the mode. With a package built for Windows, confirm the site address in its configuration and use the launcher to supply the device token and install dependencies.
+Install OCR dependencies on the Windows gaming PC, set `roster.provider: ocr` in `companion.yaml`, and configure `roster.ocr.battle.domain` (`air`, `ground`, or `naval`) and `mode` (`arcade`, `historical`, or `simulation`), since port `8111` cannot reliably identify the game mode. With a packaged Windows build, verify the configured site address and supply the device token via the launcher.
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt
@@ -143,55 +221,65 @@ Install the Windows OCR dependencies. Set `roster.provider: ocr` in `companion.y
 & .\.venv\Scripts\python.exe -m companion run --config companion.yaml
 ```
 
-- Start with the automatic monitor, resolution, UI scale and profile options. The repository's 2560×1600 layouts for 75% and 100% UI scaling are reference profiles. Other resolutions use derived geometry where the capture boxes fit. Verify the layout on your game and display before relying on it.
-- Once the match is confirmed, keep the War Thunder window in the foreground and covering the physical monitor. Hold the configured scoreboard key, normally **Tab**. The client checks those conditions before grabbing the bounding rectangle of the nickname regions. It scores candidate layouts and waits for stable consecutive readings before submitting a roster. Releasing the key does not clear the most recently confirmed roster.
-- If the game's scoreboard shows numeric player IDs, enable `roster.ocr.scoreboard_shows_userid`. Recognized IDs skip the nickname search. Uncertain rows can fall back to names.
-- For a manual layout, use [ocr-calibration.example.yaml](ocr-calibration.example.yaml) as a starting point. Verify normalized coordinates for each row, set `calibrated: true` after checking the result, then set `roster.ocr.calibration_file` to the verified file. To capture a calibration image explicitly, run the following while the scoreboard is visible. This command saves the **whole selected display** locally, so close notifications and private windows first.
+- **Automatic geometry**: Start with automatic monitor, resolution, UI scale, and profile selection. Reference profiles cover 2560×1600 at 75% and 100% UI scale; other resolutions derive candidate layouts when all capture boxes fit on screen. Verify the chosen layout on your actual monitor.
+- **In-match capture**: Once a match is confirmed, keep War Thunder in the foreground covering the physical monitor and hold the scoreboard key (default **Tab**). Companion captures only the bounding box around the nickname columns, scores candidate layouts, and waits for consecutive stable readings before uploading; releasing the key keeps the last confirmed roster intact.
+- **Numeric IDs**: If the scoreboard displays numeric player IDs, enable `roster.ocr.scoreboard_shows_userid` so recognized IDs bypass nickname search while uncertain rows fall back to nicknames.
+- **Manual calibration**: Start from [ocr-calibration.example.yaml](ocr-calibration.example.yaml), verify normalized row coordinates, set `calibrated: true`, and point `roster.ocr.calibration_file` to it. To capture a calibration image while the scoreboard is open, run the command below—note that it saves the **entire selected monitor** locally, so close private windows and notifications first:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m companion capture-scoreboard --monitor 1 --output data/ocr-recordings/scoreboard.png --confirm-private-screen
 ```
 
-The [reference calibration notes](calibrations/scoreboard-2560x1600-validation.md) explain the profile geometry. The launcher build script is [packaging/build_package.py](packaging/build_package.py). Building a Windows distribution requires PyInstaller and the Latin and Cyrillic RapidOCR models in the build environment. A source checkout can run the client with the PowerShell steps above. The Windows package includes guides in [Simplified Chinese](packaging/使用教程.txt), [English](packaging/Guide.en.txt) and [Russian](packaging/Guide.ru.txt).
+See [calibrations/scoreboard-2560x1600-validation.md](calibrations/scoreboard-2560x1600-validation.md) for layout geometry details. Windows packaging uses [packaging/build_package.py](packaging/build_package.py) (requires PyInstaller and Latin + Cyrillic RapidOCR models) and bundles user guides in [Simplified Chinese](packaging/使用教程.txt), [English](packaging/Guide.en.txt), and [Russian](packaging/Guide.ru.txt).
 
-## Access and privacy
+---
 
-- On the website, cached player records can be browsed by visitors. Looking up new or stale data from the website uses the fetch permissions of your website account. The instance stores game stats and player identifiers. Site passwords are hashed with Argon2 and session and device tokens are stored as hashes. Sign-in sessions also store a user-agent string and IP address.
-- A live session has a server-assigned owner. The default `members` visibility allows every signed-in member to view it and see it in the active list. The owner can switch it to `private`. Opening a live URL requires a valid site login and appropriate visibility. The upload API uses a per-device token and can be used independently of the browser.
-- The live server receives the submitted player names or IDs, team side, row number, roster confidence fields, match mode and domain, available map information, companion version, a local device identifier, and the summarized detection signals. The Companion does not upload screenshot pixels, screen coordinates, resolution or raw 8111 responses in the standard live flow. Real-time frames are not saved. Explicitly captured images, diagnostic recordings and local state files should stay private.
-- The private batch-lookup API is a separate interface. It receives a battle scope and batches of nicknames rather than a live session's roster and device metadata. The calling process keeps the bearer token, polls the job, and deletes the job when done. See [the private lookup API reference](docs/private-lookup-api.md).
-- Keep real `.env` files, `accounts.yaml`, `companion.yaml`, `token.txt`, database files, raw samples, logs and backup archives outside anything you publish. The Windows launcher can retain the device token in `token.txt`. Review the access and retention of server logs and backups before letting others submit rosters. Check the current game and service rules before enabling calls to the client backend or distributing a scoreboard tool.
+## Access and Privacy
+
+- **Website & Credentials**: Visitors may browse cached records; fetching fresh or stale profiles uses the signed-in account's fetch permission and quota. Site passwords use Argon2 hashes, session and device tokens are stored only as hashes, and sign-in sessions store IP address and User-Agent.
+- **Live Session Ownership**: Every live session belongs to the user who issued its device token. Default `members` visibility lets signed-in members view active sessions; the owner can lock it to `private` at any time. Opening a live link requires a valid login and matching visibility, while uploads authenticate via per-device tokens.
+- **Upload Data Boundary**: The live server receives submitted names or numeric IDs, team side, row number, OCR confidence, battle domain/mode, available map info, Companion version, local device ID, and summarized detection signals. **Standard live play never uploads screenshot pixels, screen coordinates, resolution, or raw `8111` payloads, and real-time frames are never saved.** Keep manual calibration images, recordings, and local state files private.
+- **Private Batch-Lookup API**: Completely separate from live sessions. Clients hold a Bearer token, submit a battle scope and nickname batches, poll job progress, and delete the job once finished—without team, map, device, or screenshot fields. See [docs/private-lookup-api.md](docs/private-lookup-api.md).
+- **Operational Hygiene**: Keep real `.env`, `accounts.yaml`, `companion.yaml`, `token.txt`, databases, raw samples, logs, and backups outside published files (the Windows launcher can store device tokens in `token.txt`). Review log/backup permissions and retention before sharing an instance, and check current game and service terms before querying the client backend or distributing a scoreboard tool.
+
+---
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| The website works but a player is missing | Sign in to allow upstream fetches and check that an enabled upstream account is configured. Verify the exact nickname or numeric ID. |
-| Local login redirects back to the form | Confirm that the account exists. For a loopback HTTP-only development instance, check `WT_INSECURE_COOKIES`. For a real deployment, check HTTPS and cookies. |
-| `probe` reports offline | Check that War Thunder is running on the same machine and try again after entering a match. Keep port 8111 on the game machine. |
-| The match is detected but the roster stays empty | In file mode, update `roster.json` for the current match. In OCR mode, verify monitor selection, the foreground window, the configured key, the layout and OCR dependencies. |
-| The client gets HTTP 401 on upload | Check the `WT_COMPANION_TOKEN` value in that process, the configured site origin, and whether the device token was revoked. |
-| Live page missing or updates delayed | Sign in on the correct site, check the session's visibility, and configure the proxy to flush SSE. Use one Uvicorn worker. |
-| No localization on a vehicle name or zero history | Apply the optional catalog and let the instance collect multiple snapshots. A missing catalog entry can appear as an internal vehicle key. |
+| The website works but a player is missing | Sign in with fetch permissions, verify an upstream account is enabled, and double-check the exact nickname or numeric ID. |
+| Local login redirects back to the form | Confirm the account exists. Set `WT_INSECURE_COOKIES=1` for loopback-only HTTP dev; check HTTPS and secure cookies in production. |
+| `probe` reports offline | Ensure War Thunder and Companion run on the same Windows PC and retry inside a match. Keep port `8111` local. |
+| Match detected but roster stays empty | In file mode, update `roster.json` during the match. In OCR mode, check foreground window, scoreboard hotkey, monitor, layout, and OCR packages. |
+| Client gets HTTP 401 on upload | Verify `WT_COMPANION_TOKEN` in that process, `server.base_url`, and whether the device token was revoked. |
+| Live page missing or updates delayed | Sign in on the matching site, verify session visibility, disable proxy buffering for SSE, and run a single Uvicorn worker. |
+| Internal vehicle keys or no history trend | Run `tools/build_catalog.py` and `manage.py apply-catalog`, and collect at least two snapshots over time for trend lines. |
 
-## Checks and project layout
+---
+
+## Checks and Project Layout
 
 ```bash
 python -m pip install pytest httpx
 python -m pytest -q
 ```
 
-The suite checks parsing, ingestion, authentication, live sessions, the private lookup API and the Companion. The test suite can run without game credentials or recorded player responses. The HTTP interface exposes health at `/api/health` and schema documentation at `/api/docs`.
+The test suite covers FAT BLK decoding, ingestion, authentication, privacy checks, live sessions, the private lookup API, and Companion—and runs without game credentials or recorded real player data. Health status is exposed at `/api/health` and OpenAPI docs at `/api/docs`.
 
-For a deployment smoke test, use a dedicated website account and device token. Supply `WT_COMPANION_TOKEN`, `WT_LIVE_SMOKE_USERNAME`, and `WT_LIVE_SMOKE_PASSWORD` privately and run `python tools/smoke_live.py --base-url https://stats.example.com` with your real origin. The script creates and ends an empty test session and checks authenticated access and SSE delivery.
+For a post-deployment smoke test, supply `WT_COMPANION_TOKEN`, `WT_LIVE_SMOKE_USERNAME`, and `WT_LIVE_SMOKE_PASSWORD` privately for a dedicated test account and run `python tools/smoke_live.py --base-url https://stats.example.com` against your real origin to verify session lifecycle, authenticated reads, and SSE delivery.
 
 | Path | Responsibility |
 | --- | --- |
-| `app/accounts/`, `app/gaijin/` | Upstream token management, account pooling and queries |
-| `app/decode/`, `app/ingest/`, `sql/` | FAT BLK decoding, normalization and SQLite persistence |
-| `app/web/`, `app/api/` | Website, account pages, live sessions and JSON APIs |
-| `app/live/`, `app/lookup/` | Match processing and the independent batch lookup |
-| `companion/`, `calibrations/`, `packaging/` | Local game detection, roster capture and Windows packaging |
+| `app/accounts/`, `app/gaijin/` | Upstream login, token lifecycle, account pooling, and client queries |
+| `app/decode/`, `app/ingest/`, `sql/` | FAT BLK decoding, normalization, and SQLite schema/persistence |
+| `app/web/`, `app/api/` | Multilingual website, account pages, live views, and JSON/SSE APIs |
+| `app/live/`, `app/lookup/` | Live match scoring/state and independent private batch lookup |
+| `app/ai/` | Optional versioned AI tactical briefing prompts and schema validation |
+| `companion/`, `calibrations/`, `packaging/` | Local `8111` detection, scoreboard OCR, and Windows packaging |
+| `docs/`, `tools/`, `tests/` | API docs, showcase visuals, catalog/smoke tools, and test suite |
+
+---
 
 ## License
 
