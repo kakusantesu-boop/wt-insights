@@ -62,6 +62,14 @@ nicknames. The server TTL is only a disconnect/crash fallback.
 - Input is limited to 64 entries per job.
 - Request rate and active jobs are limited independently per token fingerprint.
   A limit response is `429` with `Retry-After`.
+- Jobs created with a device token are also metered against the owning
+  account's daily fetch quota, the same quota the website uses: each upstream
+  profile fetch costs one unit, while entries answered from fresh cached data
+  cost nothing. Nickname resolution only runs while quota remains. Once the
+  quota is exhausted, affected entries finish with `refresh_state=refresh_failed`
+  (cached data is still returned) or `stats_state=failed`, and `last_error`
+  says `daily fetch quota exhausted`. Administrator accounts and legacy shared
+  API keys are not metered.
 - The in-process job queue is bounded and unfinished jobs recover from SQLite
   after restart.
 - Production lookup calls use one bounded upstream attempt (10 seconds by
